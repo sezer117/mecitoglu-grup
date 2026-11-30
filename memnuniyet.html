@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0d0d0d"><title>Memnuniyet Anketi | Mecitoğlu Grup</title>
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="feedback.css"><link rel="stylesheet" href="survey.css"><link rel="icon" href="assets/images/logo.jpeg">
+</head>
+<body class="feedback-page survey-page">
+<header class="feedback-header"><a class="brand" href="/"><img src="assets/images/logo.jpeg" alt="Mecitoğlu Grup"><span><strong>Mecitoğlu Grup</strong><small>Catering</small></span></a><a href="/" class="button secondary">Ana Sayfa</a></header>
+<main class="survey-layout">
+<aside class="survey-intro"><p class="eyebrow">MECİTOĞLU GRUP · MÜŞTERİ DENEYİMİ</p><h1>Her görüşünüz<br><em>bizim için değerli.</em></h1><p>Birlikte daha iyiye. Hizmet deneyiminizi paylaşarak işletmelerimizi geliştirmemize katkı sağlayın.</p><div class="survey-assurances"><span>02–03 dk · Kısa anket</span><span>İsimsiz katılım mümkün</span></div><figure><img src="assets/images/galeri-1.jpeg" alt="Mecitoğlu Grup kantin işletmesi"><figcaption>Kalite, güven ve deneyim.</figcaption></figure><p class="survey-footer">1986'dan günümüze <span>·</span> Mecitoğlu Grup Catering</p></aside>
+<section class="feedback-card survey-card" aria-label="Müşteri geri bildirim formu">
+<div class="step-top"><span id="step-label">ADIM 1 / 3</span><span id="step-percent">%33</span></div><div class="step-track"><i id="step-progress"></i></div>
+<form id="feedback" novalidate>
+<div class="survey-step" data-step="1">
+<h2>Önce işletmenizi seçin.</h2><p class="muted">Hangi noktadaki deneyiminizi paylaşmak istersiniz?</p>
+<div class="feedback-tabs survey-tabs" role="group" aria-label="Bildirim türü">
+<label><input type="radio" name="kind" value="survey" checked><span><b>★ Memnuniyet anketi</b><small>Hizmeti puanlayın</small></span></label>
+<label><input type="radio" name="kind" value="complaint"><span><b>✎ Şikâyet / öneri</b><small>Görüşünüzü iletin</small></span></label>
+</div>
+<label>İl <span class="required-mark">*</span><select name="city" required><option value="">İl seçiniz</option></select></label>
+<label>Hastane / işletme <span class="required-mark">*</span><select name="branch" required disabled><option value="">Önce il seçiniz</option></select></label>
+<p class="muted">* Zorunlu alanlar</p>
+</div>
+<div class="survey-step" data-step="2" hidden><h2>Deneyiminiz nasıldı?</h2><p class="selected-branch" id="selected-branch"></p><section id="ratings"><p class="muted">Her başlık için 1–5 arasında puan verin.</p><div id="rating-fields"></div></section><div id="complaint-message" hidden><p class="muted">Şikâyet veya önerinizi sonraki adımda ayrıntılı olarak yazabilirsiniz.</p></div></div>
+<div class="survey-step" data-step="3" hidden><h2 id="final-title">Son olarak, sizi dinliyoruz.</h2><p class="selected-branch" id="final-branch"></p><label id="message-label">Görüş ve önerileriniz<textarea name="message" rows="5" maxlength="2000" placeholder="Deneyiminizi paylaşın. Sağlık verisi veya kimlik bilgisi yazmayın."></textarea></label><label>Geri dönüş için iletişim (isteğe bağlı)<input name="contact" maxlength="150" placeholder="E-posta veya telefon"></label><p class="muted">Bilgiler yalnızca geri bildirimin değerlendirilmesi ve talep ettiğiniz geri dönüş için kullanılır.</p></div>
+<div class="survey-actions"><button type="button" id="back" class="button secondary" hidden>Geri</button><button type="button" id="next" class="button primary">Devam et</button><button type="submit" id="send" class="button primary" hidden>Geri bildirimi gönder</button></div>
+<p id="result" role="status" aria-live="polite"></p>
+</form>
+<div id="thank-you" hidden><div class="success-mark">✓</div><h2>Çok teşekkür ederiz!</h2><p>Geri bildiriminiz kaydedildi. Görüşleriniz, hizmetimizi geliştirmemize yardımcı olacak.</p><button class="button primary" id="restart">Yeni değerlendirme</button></div>
+</section>
+</main><script type="module" src="feedback.js"></script></body></html>
