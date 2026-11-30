@@ -31,7 +31,8 @@ Güncelleme: Adana Kano Keyfi bölümü aynen korunmuştur; kano fotoğrafları 
 - Rezervasyon: https://mecitoglu-kano-platform.vercel.app/rezervasyon
 
 ## Memnuniyet sistemi
-- Anket: /memnuniyet.html — anonim veya isteğe bağlı iletişim bilgisi
-- Yönetim: /yonetim.html — şifre ile erişim, filtreler, kayıt durumu
-- Vercel Environment Variables: DATABASE_URL (veya POSTGRES_URL), ADMIN_PASSWORD (en az 16 karakter), ADMIN_SESSION_SECRET (en az 32 karakter). PostgreSQL bağlantısı gerekli. Tablo ilk istekte oluşturulur. Değerler GitHub'a yazılmaz.
-- Canlıdan önce veri saklama politikası ve işletme listesi doğrulanmalı; anonim formda hassas veri istenmez.
+- Anket: /memnuniyet.html — anonim veya isteğe bağlı iletişim bilgisi; il ve işletme seçimi zorunlu.
+- Yönetim: /yonetim.html — şifre ile erişim, filtreler, kayıt durumu. En yeni 100 kayıt görüntülenir.
+- Vercel özel Blob deposu, sunucu tarafı BLOB_READ_WRITE_TOKEN; test ve canlı kayıtları ayrı öneklerde tutulur.
+- ADMIN_PASSWORD (en az 16 karakter) ve ADMIN_SESSION_SECRET (en az 32 karakter) Vercel ortam değişkenlerinde saklanır. Değerler GitHub'a yazılmaz.
+- Canlıdan önce veri saklama politikası ve aktif işletme listesi şirketçe doğrulanmalıdır.
