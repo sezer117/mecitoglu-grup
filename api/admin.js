@@ -5,7 +5,7 @@ export default async function handler(req,res){
   try{
     const body=typeof req.body==='string'?JSON.parse(req.body):req.body||{};
     if(req.method==='POST'&&body.action==='login'){
-      if(!validPassword(body.password))return res.status(401).json({error:'unauthorized'});
+      if(!validPassword(body.password,body.username))return res.status(401).json({error:'unauthorized'});
       res.setHeader('Set-Cookie','mg_session='+token()+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=28800');
       return res.json({ok:true});
     }
