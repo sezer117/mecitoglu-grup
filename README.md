@@ -29,3 +29,9 @@ Güncelleme: Adana Kano Keyfi bölümü aynen korunmuştur; kano fotoğrafları 
 - Footer bölümüne sade bir Yönetici Girişi bağlantısı eklendi.
 - Yönetici paneli: https://mecitoglu-kano-platform.vercel.app/admin/login
 - Rezervasyon: https://mecitoglu-kano-platform.vercel.app/rezervasyon
+
+## Memnuniyet sistemi
+- Anket: /memnuniyet.html — anonim veya isteğe bağlı iletişim bilgisi
+- Yönetim: /yonetim.html — şifre ile erişim, filtreler, kayıt durumu
+- Vercel Environment Variables: DATABASE_URL (veya POSTGRES_URL), ADMIN_PASSWORD (en az 16 karakter), ADMIN_SESSION_SECRET (en az 32 karakter). PostgreSQL bağlantısı gerekli. Tablo ilk istekte oluşturulur. Değerler GitHub'a yazılmaz.
+- Canlıdan önce veri saklama politikası ve işletme listesi doğrulanmalı; anonim formda hassas veri istenmez.
