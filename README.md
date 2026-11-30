@@ -36,3 +36,5 @@ Güncelleme: Adana Kano Keyfi bölümü aynen korunmuştur; kano fotoğrafları 
 - Vercel özel Blob deposu, sunucu tarafı BLOB_READ_WRITE_TOKEN; test ve canlı kayıtları ayrı öneklerde tutulur.
 - ADMIN_PASSWORD (en az 16 karakter) ve ADMIN_SESSION_SECRET (en az 32 karakter) Vercel ortam değişkenlerinde saklanır. Değerler GitHub'a yazılmaz.
 - Canlıdan önce veri saklama politikası ve aktif işletme listesi şirketçe doğrulanmalıdır.
+
+- Yönetim panelinden galeri fotoğrafları ile haber/duyuru eklenebilir ve gizlenebilir. QR bağlantısı: https://mecitoglugrup.com/?anket=1
