@@ -51,7 +51,7 @@ if (offerForm) {
       `Mesaj:`,
       `${data.get('message') || ''}`
     ].join('\n');
-    window.location.href = `mailto:mecitoglugrup.01@hotmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    window.location.href = `mailto:${document.querySelector('.contact-list a[href^="mailto:"]')?.getAttribute('href').slice(7)||'mecitoglugrup.01@hotmail.com'}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   });
 }
 
