@@ -1,2 +1,12 @@
-import {db} from '../lib/db.js';import {validate} from '../lib/validation.js';
-export default async function handler(req,res){if(req.method!=='POST')return res.status(405).json({error:'method'});try{const raw=typeof req.body==='string'?JSON.parse(req.body):req.body;const d=validate(raw);if(!d)return res.status(400).json({error:'invalid'});const pool=await db();await pool.query('INSERT INTO feedback(kind,city,branch,ratings,message,contact) VALUES($1,$2,$3,$4,$5,$6)',[d.kind,d.city,d.branch,JSON.stringify(d.ratings),d.message,d.contact]);return res.status(201).json({ok:true})}catch{return res.status(503).json({error:'unavailable'})}}
+import {saveFeedback} from '../lib/db.js';
+import {validate} from '../lib/validation.js';
+export default async function handler(req,res){
+  if(req.method!=='POST')return res.status(405).json({error:'method'});
+  try{
+    const raw=typeof req.body==='string'?JSON.parse(req.body):req.body;
+    const data=validate(raw);
+    if(!data)return res.status(400).json({error:'invalid'});
+    await saveFeedback(data);
+    return res.status(201).json({ok:true});
+  }catch{return res.status(503).json({error:'unavailable'})}
+}
