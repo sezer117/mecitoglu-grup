@@ -156,7 +156,7 @@
     <section class="section gallery-section" id="galeri">
       <div class="section-heading centered reveal"><p class="eyebrow">Fotoğraf Galerisi</p><h2>Deneyim alanlarımızdan kareler</h2></div><div class="gallery-filters reveal"><button class="active" data-filter="all">Tümü</button><button data-filter="corporate">Kantin & Kafeterya</button></div>
       <div class="gallery-subheading reveal"><span>Kurumsal Kantin & Kafeterya</span></div>
-      <div class="gallery-grid corporate-gallery">
+      <div class="gallery-grid corporate-gallery" id="live-gallery">
         <button class="gallery-item wide reveal" data-category="corporate" data-image="assets/images/galeri-3.jpeg"><img src="assets/images/galeri-3.jpeg" alt="Kantin kafeterya dış cephe"><span>Kantin & Kafeterya</span></button><button class="gallery-item reveal" data-category="corporate" data-image="assets/images/galeri-4.jpeg"><img src="assets/images/galeri-4.jpeg" alt="Modern iç mekân"><span>Modern İç Mekân</span></button><button class="gallery-item reveal" data-category="corporate" data-image="assets/images/galeri-5.jpeg"><img src="assets/images/galeri-5.jpeg" alt="Ürün rafları"><span>Zengin Ürün Çeşitliliği</span></button><button class="gallery-item wide reveal" data-category="corporate" data-image="assets/images/galeri-6.jpeg"><img src="assets/images/galeri-6.jpeg" alt="Yemek alanı"><span>Yiyecek & İçecek Hizmetleri</span></button><button class="gallery-item reveal" data-category="corporate" data-image="assets/images/galeri-1.jpeg"><img src="assets/images/galeri-1.jpeg" alt="Satış alanı"><span>Düzenli Satış Alanı</span></button><button class="gallery-item reveal" data-category="corporate" data-image="assets/images/galeri-2.jpeg"><img src="assets/images/galeri-2.jpeg" alt="Oturma alanı"><span>Konforlu Oturma Alanları</span></button>
       </div>
 </section>
@@ -176,7 +176,7 @@
 
     <section class="section news-section" id="haberler">
       <div class="section-heading centered reveal"><p class="eyebrow">Haberler ve Duyurular</p><h2>Mecitoğlu Grup'tan gelişmeler</h2><p class="section-intro">Kurumsal gelişmeler, kalite çalışmaları ve marka duyuruları bu alanda paylaşılır.</p></div>
-      <div class="news-grid">
+      <div class="news-grid" id="live-news">
         <article class="news-card reveal"><span>Kurumsal</span><h3>Türkiye genelinde büyüyen hizmet ağı</h3><p>Kurumsal hizmet kapasitemizi, kalite standartlarımızı ve operasyonel gücümüzü sürekli geliştiriyoruz.</p><time>2026</time></article>
         <article class="news-card reveal"><span>Müşteri Memnuniyeti</span><h3>Görüşleriniz bizim için değerli</h3><p>Hizmetlerimizi değerlendirmek veya önerilerinizi iletmek için <a href="memnuniyet.html">memnuniyet formumuzu</a> kullanabilirsiniz.</p><time>2026</time></article>
         <article class="news-card reveal"><span>Kalite</span><h3>Standartlarla güçlenen hizmet anlayışı</h3><p>ISO yönetim sistemleri ve TS 13284 standardı doğrultusunda kalite, hijyen ve güvenlik süreçlerimizi geliştiriyoruz.</p><time>2026</time></article>
@@ -227,5 +227,7 @@
   </nav>
   <div class="lightbox" aria-hidden="true"><button class="lightbox-close" type="button" aria-label="Görseli kapat">×</button><img src="" alt="Büyütülmüş galeri görseli"></div>
   <script src="script.js"></script>
+  <script src="site-content.js" defer></script>
+  <script>if(new URLSearchParams(location.search).get("anket")==="1"){const intro=document.querySelector(".intro");const notice=document.createElement("p");notice.textContent="Memnuniyet anketine yönlendiriliyorsunuz…";notice.style.cssText="color:#fff;z-index:3;font-size:14px;text-align:center;padding:10px";intro?.append(notice);setTimeout(()=>location.replace("/memnuniyet.html"),1800)}</script>
 </body>
 </html>
