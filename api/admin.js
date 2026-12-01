@@ -1,26 +1,4 @@
 import {listFeedback,setFeedbackStatus,deleteFeedback} from '../lib/db.js';
-import {validPassword,token,authorized} from '../lib/auth.js';
-export default async function handler(req,res){
-  res.setHeader('Cache-Control','no-store');
-  try{
-    const body=typeof req.body==='string'?JSON.parse(req.body):req.body||{};
-    if(req.method==='POST'&&body.action==='login'){
-      if(!validPassword(body.password,body.username))return res.status(401).json({error:'unauthorized'});
-      res.setHeader('Set-Cookie','mg_session='+token()+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=28800');
-      return res.json({ok:true});
-    }
-    if(req.method==='POST'&&body.action==='logout'){
-      res.setHeader('Set-Cookie','mg_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0');
-      return res.json({ok:true});
-    }
-    if(!authorized(req))return res.status(401).json({error:'unauthorized'});
-    if(req.method==='GET')return res.json({rows:await listFeedback()});
-    if(req.method==='POST'&&body.action==='delete'){if(!await deleteFeedback(body.id))return res.status(404).json({error:'not found'});return res.json({ok:true});}
-    if(req.method==='POST'&&body.action==='status'){
-      if(!['new','review','resolved'].includes(body.status)||typeof body.id!=='string')return res.status(400).json({error:'invalid'});
-      if(!await setFeedbackStatus(body.id,body.status))return res.status(404).json({error:'not found'});
-      return res.json({ok:true});
-    }
-    return res.status(405).json({error:'method'});
-  }catch{return res.status(503).json({error:'unavailable'})}
-}
+import {authenticate,issue,actor,manage,publicAccounts} from '../lib/accounts.js';
+const cookie=(v,max=28800)=>'mg_actor='+v+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+max;
+export default async function handler(req,res){res.setHeader('Cache-Control','no-store');try{const b=typeof req.body==='string'?JSON.parse(req.body):req.body||{};if(req.method==='POST'&&b.action==='login'){const a=await authenticate(b.username,b.password);if(!a)return res.status(401).json({error:'unauthorized'});res.setHeader('Set-Cookie',cookie(issue(a)));return res.json({ok:true})}if(req.method==='POST'&&b.action==='logout'){res.setHeader('Set-Cookie',[cookie('',0),'mg_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0']);return res.json({ok:true})}const a=await actor(req);if(!a)return res.status(401).json({error:'unauthorized'});if(req.method==='GET'){let rows=await listFeedback();if(a.role==='branch')rows=rows.filter(r=>r.city===a.city&&r.branch===a.branch).map(({contact,...r})=>r);return res.json({rows,role:a.role,username:a.username,accounts:a.role==='owner'?await publicAccounts():[]})}if(a.role!=='owner')return res.status(403).json({error:'readonly'});if(req.method==='POST'){if(['owner-change','branch-create','branch-disable'].includes(b.action)){if(!await manage(b.action,b,a))return res.status(400).json({error:'invalid'});if(b.action==='owner-change')res.setHeader('Set-Cookie',cookie('',0));return res.json({ok:true})}if(b.action==='delete'){if(!await deleteFeedback(b.id))return res.status(404).json({error:'not found'});return res.json({ok:true})}if(b.action==='status'&&['new','review','resolved'].includes(b.status)&&typeof b.id==='string'){if(!await setFeedbackStatus(b.id,b.status))return res.status(404).json({error:'not found'});return res.json({ok:true})}}return res.status(405).json({error:'method'})}catch{return res.status(503).json({error:'unavailable'})}}
