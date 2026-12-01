@@ -5,3 +5,5 @@
   if(item.kind==='news'&&news){const card=document.createElement('article');card.className='news-card';const category=document.createElement('span');category.textContent='Duyuru';const title=document.createElement('h3');title.textContent=item.title;const description=document.createElement('p');description.textContent=item.description;const date=document.createElement('time');date.textContent=new Date(item.created_at).toLocaleDateString('tr-TR');card.append(category,title,description,date);news.prepend(card)}
  }
 }catch{}})();
+
+(async()=>{try{const r=await fetch('/api/management');if(!r.ok)return;const {documents}=await r.json();if(!documents.length)return;const section=document.createElement('section');section.className='section';section.style.padding='40px 5%';const h=document.createElement('h2');h.textContent='Şirket belgeleri';section.append(h);for(const d of documents){const a=document.createElement('a');a.className='button secondary';a.href='/api/management?pdf='+encodeURIComponent(d.id);a.textContent=d.title;section.append(a)}document.querySelector('footer')?.before(section)}catch{}})();
