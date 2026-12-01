@@ -4,11 +4,31 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0d0d0d"><title>Memnuniyet Anketi | Mecitoğlu Grup</title>
 <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="feedback.css"><link rel="stylesheet" href="survey.css"><link rel="icon" href="assets/images/logo.jpeg">
+<style>
+.survey-page { background: #f7f5ef; }
+.survey-page::before, .survey-page::after { display: none; }
+.survey-page .feedback-header { background: #191917; border-bottom: 4px solid #f9cf18; }
+.poster-intro { padding: clamp(24px, 4vw, 52px); background: white; color: #191917; border-radius: 20px; border-bottom: 9px solid #f9cf18; }
+.poster-logo { display: block; width: 90px; height: 80px; object-fit: contain; margin-bottom: 28px; }
+.poster-intro .eyebrow { color: #685311; }
+.poster-intro h1 { color: #191917; max-width: 12ch; }
+.poster-intro > p:not(.eyebrow) { color: #42413c; line-height: 1.6; }
+@media (max-width: 800px) {
+  .poster-intro { padding: 20px; }
+  .poster-logo { float: right; width: 60px; height: 55px; margin: 0 0 8px 12px; }
+  .poster-intro h1 { font-size: 32px; letter-spacing: -1px; max-width: none; }
+}
+</style>
 </head>
 <body class="feedback-page survey-page">
 <header class="feedback-header"><a class="brand" href="/"><img src="assets/images/logo.jpeg" alt="Mecitoğlu Grup"><span><strong>Mecitoğlu Grup</strong><small>Catering</small></span></a><a href="/" class="button secondary">Ana Sayfa</a></header>
 <main class="survey-layout">
-<aside class="survey-intro"><p class="eyebrow">MECİTOĞLU GRUP · MÜŞTERİ DENEYİMİ</p><h1>Her görüşünüz<br><em>bizim için değerli.</em></h1><p>Birlikte daha iyiye. Hizmet deneyiminizi paylaşarak işletmelerimizi geliştirmemize katkı sağlayın.</p><div class="survey-assurances"><span>02–03 dk · Kısa anket</span><span>İsimsiz katılım mümkün</span></div><figure><img src="assets/images/galeri-1.jpeg" alt="Mecitoğlu Grup kantin işletmesi"><figcaption>Kalite, güven ve deneyim.</figcaption></figure><p class="survey-footer">1986'dan günümüze <span>·</span> Mecitoğlu Grup Catering</p></aside>
+<aside class="survey-intro poster-intro">
+  <img class="poster-logo" src="assets/images/logo.jpeg" alt="Mecitoğlu Grup">
+  <p class="eyebrow">MÜŞTERİ MEMNUNİYET ANKETİ</p>
+  <h1>Hizmetimizi nasıl buldunuz?</h1>
+  <p>Bu şubedeki deneyiminizi puanlayabilir, öneri ve şikâyetlerinizi paylaşabilirsiniz.</p>
+</aside>
 <section class="feedback-card survey-card" aria-label="Müşteri geri bildirim formu">
 <div class="step-top"><span id="step-label">ADIM 1 / 3</span><span id="step-percent">%33</span></div><div class="step-track"><i id="step-progress"></i></div>
 <form id="feedback" novalidate>
