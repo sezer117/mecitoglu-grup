@@ -213,7 +213,7 @@
     <div class="footer-brand"><img src="assets/images/logo.jpeg" alt="Mecitoğlu Grup"><div><strong>Mecitoğlu Grup Catering</strong><small>1986'dan Günümüze</small></div></div>
     <div class="footer-meta">
       <p>© <span id="year"></span> Mecitoğlu Grup Catering. Tüm hakları saklıdır.</p>
-      <a class="footer-admin-link" href="yonetim.html" aria-label="Yönetici paneline giriş">Yönetici Girişi</a>
+      <button type="button" id="hidden-admin" aria-label="Yönetici paneline giriş" style="opacity:0;width:110px;height:32px;cursor:default">Yönetici Girişi</button>
     </div>
   </footer>
   <a class="reservation-float" href="memnuniyet.html" aria-label="Memnuniyet anketi">★<span>Anket</span></a>
@@ -230,5 +230,5 @@
   <script type="module" src="apply-settings.js"></script>
   <script src="site-content.js" defer></script>
   <script>if(new URLSearchParams(location.search).get("anket")==="1"){const intro=document.querySelector(".intro");const notice=document.createElement("p");notice.textContent="Memnuniyet anketine yönlendiriliyorsunuz…";notice.style.cssText="color:#fff;z-index:3;font-size:14px;text-align:center;padding:10px";intro?.append(notice);setTimeout(()=>location.replace("/memnuniyet.html"),1800)}</script>
-</body>
+<script>(()=>{let n=0,last=0;document.getElementById('hidden-admin').addEventListener('click',()=>{const now=Date.now();n=now-last>1500?1:n+1;last=now;if(n===3)location.href='/yonetim.html';});})();</script></body>
 </html>
