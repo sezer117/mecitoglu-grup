@@ -15,6 +15,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+<style>.staff-brand .staff-entry-caption{display:block;color:#f9d970;font-size:10px;letter-spacing:.15px;text-transform:none;margin-top:3px;white-space:nowrap}.staff-brand:hover .staff-entry-caption,.staff-brand:focus-visible .staff-entry-caption{text-decoration:underline}.staff-footer{display:inline-flex;align-items:center;gap:9px;border:1px solid #d8b544;border-radius:10px;padding:8px 12px;color:#f9d970;font-size:13px;font-weight:700}.staff-footer img{width:27px;height:27px;object-fit:contain;border-radius:50%;background:#fff}@media(max-width:600px){.staff-brand .staff-entry-caption{font-size:9px}}</style>
 </head>
 <body>
   <div class="intro" aria-hidden="true">
@@ -25,9 +26,9 @@
   </div>
 
   <header class="site-header" id="top">
-    <a class="brand" href="#anasayfa" aria-label="Mecitoğlu Grup ana sayfa">
+    <a class="brand staff-brand" href="/yonetim.html" aria-label="Mecitoğlu Grup personel ve yönetici girişi">
       <img src="assets/images/logo.jpeg" alt="Mecitoğlu Grup logosu">
-      <span><strong>Mecitoğlu Grup</strong><small>Catering</small></span>
+      <span><strong>Mecitoğlu Grup</strong><small>Catering</small><span class="staff-entry-caption">Personel / yönetici girişi ↗</span></span>
     </a>
     <button class="menu-button" type="button" aria-label="Menüyü aç" aria-expanded="false"><span></span><span></span><span></span></button>
     <nav class="site-nav" aria-label="Ana menü">
@@ -213,7 +214,7 @@
     <div class="footer-brand"><img src="assets/images/logo.jpeg" alt="Mecitoğlu Grup"><div><strong>Mecitoğlu Grup Catering</strong><small>1986'dan Günümüze</small></div></div>
     <div class="footer-meta">
       <p>© <span id="year"></span> Mecitoğlu Grup Catering. Tüm hakları saklıdır.</p>
-      <button type="button" id="hidden-admin" aria-label="Yönetici paneline giriş" style="opacity:0;width:110px;height:32px;cursor:default">Yönetici Girişi</button>
+      <a class="staff-footer" href="/yonetim.html"><img src="assets/images/logo.jpeg" alt=""> Personel ve yönetici girişi →</a>
     </div>
   </footer>
   <a class="reservation-float" href="memnuniyet.html" aria-label="Memnuniyet anketi">★<span>Anket</span></a>
@@ -230,5 +231,5 @@
   <script type="module" src="apply-settings.js"></script>
   <script src="site-content.js" defer></script>
   <script>if(new URLSearchParams(location.search).get("anket")==="1"){const intro=document.querySelector(".intro");const notice=document.createElement("p");notice.textContent="Memnuniyet anketine yönlendiriliyorsunuz…";notice.style.cssText="color:#fff;z-index:3;font-size:14px;text-align:center;padding:10px";intro?.append(notice);setTimeout(()=>location.replace("/memnuniyet.html"),1800)}</script>
-<script>(()=>{let n=0,last=0;document.getElementById('hidden-admin').addEventListener('click',()=>{const now=Date.now();n=now-last>1500?1:n+1;last=now;if(n===3)location.href='/yonetim.html';});})();</script></body>
+</body>
 </html>

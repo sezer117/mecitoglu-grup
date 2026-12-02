@@ -13,6 +13,8 @@ async function all(prefix){const out=[];let cursor;do{const page=await list({pre
 const str=(v,max)=>typeof v==='string'&&v.trim().length>0&&v.trim().length<=max?v.trim():null;
 const uuid=v=>typeof v==='string'&&/^[a-f0-9-]{36}$/.test(v);
 const owner=a=>a.role==='owner';
+const deputy=a=>a.role==='branch'&&a.deputy===true;
+const reports=a=>owner(a)||deputy(a);
 const canRequest=a=>owner(a)||a.requestProducts===true;
 const canApprove=a=>owner(a)||a.approveProducts===true;
 const canPersonnel=a=>owner(a)||a.editPersonnel===true;
@@ -38,11 +40,12 @@ res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options'
 try{const a=await actor(req);if(!a)return res.status(401).json({error:'Giriş gerekli'});if(!owner(a)&&!a.operations)return res.status(403).json({error:'İşletme paneli yetkiniz yok'});
 const locations=(await branches()).filter(x=>x.active&&match(a,x)).map(({city,branch})=>({city,branch}));
 if(req.method==='GET'&&req.query?.photo){if(!canView(a,'audits')||!uuid(req.query.photo))return res.status(403).end();const r=await read('audits/'+req.query.photo+'.json');if(!r||!match(a,r)||!r.photo)return res.status(404).end();res.setHeader('Content-Type','image/jpeg');res.setHeader('Content-Disposition','inline');return res.send(Buffer.from(r.photo,'base64'))}
-if(req.method==='GET'){const [products,personnel,audits,announcements,feedback]=await Promise.all([...types.map(t=>canView(a,t)?all(t+'/'):[]),owner(a)?listFeedback():[]]);
+if(req.method==='GET'){const [products,personnel,audits,announcements,feedback]=await Promise.all([...types.map(t=>canView(a,t)?all(t+'/'):[]),reports(a)?listFeedback():[]]);
 const visible=rs=>rs.filter(r=>match(a,r)).sort((a,b)=>b.created_at.localeCompare(a.created_at));
+const scopedFeedback=visible(feedback);
 const alerts=visible(feedback.filter(r=>r.kind==='complaint'||Number(r.ratings?.overall)<=2)).map(({id,city,branch,created_at,status,kind,ratings})=>({id,city,branch,created_at,status,kind,overall:ratings?.overall??null}));
 const productRows=await Promise.all(visible(products).map(state));const accountRows=owner(a)?await publicAccounts():[];
-return res.json({username:a.username,displayName:a.displayName||null,owner:owner(a),canRequest:canRequest(a),canApprove:canApprove(a),canPersonnel:canPersonnel(a),canAudits:canAudits(a),modules:moduleKeys.filter(m=>canView(a,m)),today:day(),locations,accounts:accountRows,activity:owner(a)?activity([['Ürün',productRows],['Personel',personnel],['Denetim',audits],['Duyuru',announcements]],accountRows):[],feedbackScores:owner(a)?feedback.filter(r=>r.kind==='survey').map(({city,branch,created_at,ratings})=>({city,branch,created_at,ratings})):[],products:productRows,personnel:visible(personnel),audits:visible(audits).map(withoutPhoto),announcements:announcements.filter(r=>r.global||match(a,r)).sort((a,b)=>b.created_at.localeCompare(a.created_at)),alerts})}
+return res.json({username:a.username,displayName:a.displayName||null,owner:owner(a),deputy:deputy(a),canReports:reports(a),canDispatch:reports(a),canRequest:canRequest(a),canApprove:canApprove(a),canPersonnel:canPersonnel(a),canAudits:canAudits(a),modules:moduleKeys.filter(m=>canView(a,m)),today:day(),locations,accounts:accountRows,activity:owner(a)?activity([['Ürün',productRows],['Personel',personnel],['Denetim',audits],['Duyuru',announcements]],accountRows):[],feedbackComments:reports(a)?scopedFeedback.map(({id,city,branch,created_at,kind,status,ratings,message})=>({id,city,branch,created_at,kind,status,ratings,message})):[],feedbackScores:reports(a)?scopedFeedback.filter(r=>r.kind==='survey').map(({city,branch,created_at,ratings})=>({city,branch,created_at,ratings})):[],products:productRows,personnel:visible(personnel),audits:visible(audits).map(withoutPhoto),announcements:announcements.filter(r=>r.global||match(a,r)).sort((a,b)=>b.created_at.localeCompare(a.created_at)),alerts})}
 if(req.method!=='POST')return res.status(405).json({error:'method'});
 const b=typeof req.body==='string'?JSON.parse(req.body):req.body||{};
 if(b.action==='account'){if(!owner(a))return res.status(403).json({error:'Yetkisiz'});return await manage('operations-account',b,a)?res.json({ok:true}):res.status(400).json({error:'Kullanıcı adı, şifre veya şube seçimi geçersiz'})}
@@ -51,7 +54,7 @@ if(!uuid(b.id)||!stateNames.includes(b.status))return res.status(400).json({erro
 const p='products/'+b.id+'.json',rec=await record(p),r=rec?.value;if(!r||!match(a,r)||!canView(a,'products'))return res.status(404).json({error:'Kayıt bulunamadı'});
 const prev=(await state(r)).status;let stage;
 if(prev==='pending'&&['approved','rejected'].includes(b.status)&&canApprove(a))stage='decision';
-if(prev==='approved'&&b.status==='dispatched'&&owner(a))stage='dispatched';
+if(prev==='approved'&&b.status==='dispatched'&&reports(a))stage='dispatched';
 if(prev==='dispatched'&&b.status==='received'&&canRequest(a))stage='received';
 if(!stage)return res.status(403).json({error:'Bu durum değişikliğine yetkiniz yok'});
 await replace(p,{...r,status:b.status,updated_by:a.username,updated_at:new Date().toISOString(),history:[...(r.history||[]),{status:b.status,by:a.username,at:new Date().toISOString()}]},rec.etag);
