@@ -8,6 +8,7 @@ export const locations = Object.freeze({
   'Bayburt': ['Bayburt Devlet Hastanesi','Bayburt Üniversitesi Sağlık Meslek Yüksekokulu','Bayburt Üniversitesi İktisadi ve İdari Bilimler Fakültesi'],
   'Bilecik': ['Bilecik Eğitim ve Araştırma Hastanesi','Bozüyük Devlet Hastanesi','Bilecik Şeyh Edebali Üniversitesi Öğrenci Otağı','Bilecik Şeyh Edebali Üniversitesi Kampüs Park Kafe'],
   'Bursa': ['Gürsu Şehit Cüneyt Yıldız Devlet Hastanesi','Mudanya Devlet Hastanesi'],
+  'Denizli': ['Çivril Devlet Hastanesi'],
   'Erzurum': ['Erzurum Şehir Hastanesi – B Blok','Erzurum Şehir Hastanesi – C Blok','Erzurum Şehir Hastanesi – Bölge','Erzurum Şehir Hastanesi – Acil'],
   'Isparta': ['Süleyman Demirel Üniversitesi Tıp Fakültesi','Süleyman Demirel Üniversitesi Hukuk Fakültesi','Süleyman Demirel Üniversitesi İlahiyat Fakültesi','Süleyman Demirel Üniversitesi Diş Hekimliği Fakültesi'],
   'İstanbul': ['Alibeyköy Otogar – Restoran','Alibeyköy Otogar – Market','Alibeyköy Otogar – Mini Market','İstanbul Bilgi Üniversitesi Kuştepe Kampüsü'],
