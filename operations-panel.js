@@ -1,4 +1,4 @@
-import {showTenderCenter,showTenderReminders} from './tenders-panel.js?v=20261207-ai1';
+import {showTenderCenter,showTenderReminders,showDocumentArchive} from './tenders-panel.js?v=20261207-docs1';
 const $=id=>document.getElementById(id);
 let data=null,busy=false,active='home',shipping=false,edits={product:null,personnel:null,audits:null};
 const say=t=>$('notice').textContent=t;
@@ -8,7 +8,7 @@ const loc=v=>{const [city,branch]=JSON.parse(v);return {city,branch}};
 const statuses={pending:'Onay bekliyor',approved:'Onaylandı',dispatched:'Sevkiyatta',received:'Teslim alındı',rejected:'Reddedildi'};
 const date=v=>new Date(v).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'});
 const moduleNames={products:'Ürün ve sevkiyat',personnel:'Personel ve izin',audits:'Hijyen ve denetim',announcements:'Şirket duyuruları'};
-const menuDefs=[['home','Ana sayfa'],['tenders','İhale ve evrak merkezi','tenders'],['product',moduleNames.products,'products'],['personnel',moduleNames.personnel,'personnel'],['audits',moduleNames.audits,'audits'],['announcements',moduleNames.announcements,'announcements'],['alerts','Müşteri yorumları','reports'],['reports','İşletme raporları','reports'],['activity','Sorumlu işlem takibi','owner'],['accounts','Kullanıcılar ve yetkiler','owner'],['guide','Kullanım rehberi']];
+const menuDefs=[['home','Ana sayfa'],['tenders','İhale ve evrak merkezi','tenders'],['documents','Belgelerimiz','tenders'],['product',moduleNames.products,'products'],['personnel',moduleNames.personnel,'personnel'],['audits',moduleNames.audits,'audits'],['announcements',moduleNames.announcements,'announcements'],['alerts','Müşteri yorumları','reports'],['reports','İşletme raporları','reports'],['activity','Sorumlu işlem takibi','owner'],['accounts','Kullanıcılar ve yetkiler','owner'],['guide','Kullanım rehberi']];
 const allowed=m=>!m||(m==='owner'?data?.owner:m==='reports'?data?.canReports:m==='tenders'?data?.canTender:data?.modules?.includes(m));
 const owns=r=>data.owner||r.created_by===data.username;
 async function api(body){const r=await fetch('/api/operations',body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'}:{cache:'no-store'});const d=await r.json();if(!r.ok){const e=Error(d.error||'İşlem başarısız');e.status=r.status;throw e}return d}
@@ -16,7 +16,7 @@ const button=(t,fn,cls)=>{const b=el('button',t,cls);b.type='button';b.onclick=f
 function sidebar(open){$('sidebar').hidden=!open;$('shade').hidden=!open||!matchMedia('(max-width:760px)').matches;document.body.classList.toggle('menu-open',open);$('menuToggle').setAttribute('aria-expanded',String(open))}
 $('menuToggle').onclick=()=>{if(data)sidebar($('sidebar').hidden)};
 $('shade').onclick=()=>sidebar(false);
-function showView(id){const def=menuDefs.find(x=>x[0]===id);if(!def||!allowed(def[2]))id='home';active=id;for(const s of document.querySelectorAll('.view'))s.hidden=s.id!==id;for(const b of $('menu').querySelectorAll('button'))b.setAttribute('aria-current',b.dataset.view===id?'page':'false');if(location.hash!=='#'+id)history.replaceState(null,'','#'+id);if(matchMedia('(max-width:760px)').matches)sidebar(false);window.scrollTo(0,0);if(id==='tenders')showTenderCenter(data.owner)}
+function showView(id){const def=menuDefs.find(x=>x[0]===id);if(!def||!allowed(def[2]))id='home';active=id;for(const s of document.querySelectorAll('.view'))s.hidden=s.id!==id;for(const b of $('menu').querySelectorAll('button'))b.setAttribute('aria-current',b.dataset.view===id?'page':'false');if(location.hash!=='#'+id)history.replaceState(null,'','#'+id);if(matchMedia('(max-width:760px)').matches)sidebar(false);window.scrollTo(0,0);if(id==='tenders')showTenderCenter(data.owner);if(id==='documents')showDocumentArchive(data.owner)}
 function menu(){const n=$('menu');n.replaceChildren();for(const [id,label,mod] of menuDefs){if(!allowed(mod))continue;const b=button(label,()=>showView(id));b.dataset.view=id;b.setAttribute('aria-current',active===id?'page':'false');n.append(b)}if(data.owner||data.canReports){const a=el('a',data.owner?'Anket ve site yönetimi':'Anketler ve müşteri yorumları');a.href='/yonetim.html';n.append(a)}}
 window.addEventListener('hashchange',()=>{if(data)showView(location.hash.slice(1))});
 $('logout').onclick=async()=>{try{await fetch('/api/admin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'logout'})});location.replace('/yonetim.html')}catch{say('Çıkış yapılamadı.')}};
