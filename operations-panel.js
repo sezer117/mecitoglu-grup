@@ -1,4 +1,4 @@
-import {showTenderCenter,showTenderReminders,showDocumentArchive} from './tenders-panel.js?v=20261207-search1';
+import {showTenderCenter,showTenderReminders,showDocumentArchive} from './tenders-panel.js?v=20261207-bids2';
 const $=id=>document.getElementById(id);
 let data=null,busy=false,active='home',shipping=false,edits={product:null,personnel:null,audits:null};
 const say=t=>$('notice').textContent=t;
