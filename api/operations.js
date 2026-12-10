@@ -1,24 +1,12 @@
 import {actor,hasBranch,manage,publicAccounts,canView,moduleKeys,canTender} from '../lib/accounts.js';
 import {branches} from '../lib/management.js';
 import {listFeedback} from '../lib/db.js';
-import {get,put,list,head} from '@vercel/blob';
+import {get,put,list} from '@vercel/blob';
 import {randomUUID} from 'node:crypto';
 import {tenderHandler} from '../lib/tenders.js';
 const root=()=> 'operations/'+(process.env.VERCEL_ENV==='production'?'production':'preview')+'/';
 const opt={access:'private',addRandomSuffix:false,allowOverwrite:false,contentType:'application/json',cacheControlMaxAge:60};
 const record=async p=>{const f=await get(root()+p,{access:'private',useCache:false});if(!f||f.statusCode===404)return null;if(f.statusCode!==200||!f.stream)throw Error('storage');return {value:await new Response(f.stream).json(),etag:f.blob?.etag||f.etag}};
-// Use the storage API's canonical ETag for bid updates. Bracket the uncached read
-// with metadata checks so a concurrent write cannot be silently overwritten.
-const bidRecord=async p=>{
-  for(let attempt=0;attempt<3;attempt++){
-    const before=await head(root()+p);
-    const current=await record(p);
-    if(!current)return null;
-    const after=await head(root()+p);
-    if(before.etag&&before.etag===after.etag)return {...current,etag:after.etag};
-  }
-  throw Error('Precondition failed: ETag mismatch');
-};
 const read=async p=>(await record(p))?.value??null;
 const replace=async(p,v,etag)=>{if(!etag)throw Error('missing etag');return put(root()+p,JSON.stringify(v),{...opt,allowOverwrite:true,ifMatch:etag})};
 const write=(p,v)=>put(root()+p,JSON.stringify(v),opt);
@@ -54,8 +42,7 @@ try{const a=await actor(req);if(!a)return res.status(401).json({error:'Giriş ge
 const tenderBody=req.method==='POST'?(typeof req.body==='string'?JSON.parse(req.body):req.body||{}):{};
 if(req.query?.tenders||req.query?.tenderFile||String(tenderBody.action||'').startsWith('tender-')){
 if(!canTender(a))return res.status(403).json({error:'İhale ve evrak yetkiniz yok'});
-const bidUpdate=['tender-bid-save','tender-bid-remove'].includes(tenderBody.action);
-return await tenderHandler(req,res,a,tenderBody,{all,record:bidUpdate?bidRecord:record,read,replace,write,day});
+return await tenderHandler(req,res,a,tenderBody,{all,record,read,replace,write,day});
 }
 const locations=(await branches()).filter(x=>x.active&&match(a,x)).map(({city,branch})=>({city,branch}));
 if(req.method==='GET'&&req.query?.photo){if(!canView(a,'audits')||!uuid(req.query.photo))return res.status(403).end();const r=await read('audits/'+req.query.photo+'.json');if(!r||!match(a,r)||!r.photo)return res.status(404).end();res.setHeader('Content-Type','image/jpeg');res.setHeader('Content-Disposition','inline');return res.send(Buffer.from(r.photo,'base64'))}
