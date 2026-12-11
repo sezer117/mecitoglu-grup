@@ -22,3 +22,5 @@ body.owner-view{color:#24354c;background:#eff4fa;--line:#d9e3f1;--brand:#2855a0;
 .tender-bids{border:1px solid var(--line);border-radius:12px;background:#f8fafc;padding:14px;margin:15px 0}.bid-table{min-width:850px;font-size:13px}.bid-table td:nth-child(3){white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:650}.tender-bids details{margin-top:12px}.tender-bids summary{cursor:pointer;font-weight:650;color:var(--brand-dark)}
 
 #documentArchive form input[type=checkbox]{margin-right:8px}#documentArchive form label:has(input[type=checkbox]){font-weight:400;font-size:14px;line-height:1.5;background:var(--brand-soft);padding:10px;border-radius:8px}
+
+.product-field{position:relative;min-width:0}.product-field input{width:100%}.product-suggestions{position:absolute;z-index:3;top:100%;left:0;right:0;max-height:15rem;overflow:auto;background:white;color:#242424;border:1px solid var(--line);border-radius:9px;box-shadow:0 8px 18px #0002}.product-suggestions [role=option]{padding:.65rem .75rem;cursor:pointer}.product-suggestions [role=option]:hover,.product-suggestions [aria-selected=true]{background:#f4eee0}
