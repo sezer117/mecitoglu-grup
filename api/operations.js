@@ -1,3 +1,4 @@
+import {initialCatalog,units} from '../product-catalog.js';
 import {actor,hasBranch,manage,publicAccounts,canView,moduleKeys,canTender} from '../lib/accounts.js';
 import {branches} from '../lib/management.js';
 import {listFeedback} from '../lib/db.js';
@@ -35,7 +36,26 @@ const match=(a,r)=>hasBranch(a,r.city,r.branch);
 const types=['products','personnel','audits','announcements'];
 const stamps=a=>({id:randomUUID(),created_at:new Date().toISOString(),created_by:a.username});
 const stateNames=['pending','approved','dispatched','received','rejected'];
-async function state(r){if(r.status)return r;for(const s of ['received','dispatched','decision']){const e=await read('product-events/'+r.id+'/'+s+'.json');if(e)return {...r,status:e.status,updated_at:e.at,updated_by:e.by}}return {...r,status:'pending'}}
+async function state(r){
+  const status=r.status||'pending';
+  const stages={
+    pending:['received','dispatched','decision'],
+    approved:['received','dispatched'],
+    dispatched:['received']
+  };
+  for(const stage of stages[status]||[]){
+    const event=await read('product-events/'+r.id+'/'+stage+'.json');
+    if(event)return {...r,status:event.status,updated_at:event.at,updated_by:event.by};
+  }
+  return {...r,status};
+}
+async function readCatalog() {
+  const catalog = new Map(initialCatalog.map(product => [product.id, product]));
+  const changes = await all('catalog-events/');
+  changes.sort((a, b) => a.at.localeCompare(b.at) || a.eventId.localeCompare(b.eventId));
+  for (const {product} of changes) catalog.set(product.id, product);
+  return [...catalog.values()].sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+}
 export default async function handler(req,res){
 res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
 try{const a=await actor(req);if(!a)return res.status(401).json({error:'Giriş gerekli'});if(!owner(a)&&!a.operations)return res.status(403).json({error:'İşletme paneli yetkiniz yok'});
@@ -43,6 +63,23 @@ const tenderBody=req.method==='POST'?(typeof req.body==='string'?JSON.parse(req.
 if(req.query?.tenders||req.query?.tenderFile||String(tenderBody.action||'').startsWith('tender-')){
 if(!canTender(a))return res.status(403).json({error:'İhale ve evrak yetkiniz yok'});
 return await tenderHandler(req,res,a,tenderBody,{all,record,read,replace,write,day});
+}
+if(req.method==='GET'&&req.query?.catalog){
+  if(!canView(a,'products'))return res.status(403).json({error:'Ürün kataloğu yetkiniz yok'});
+  return res.json({catalog:await readCatalog()});
+}
+if(req.method==='POST'&&tenderBody.action==='catalog-save'){
+  if(!owner(a))return res.status(403).json({error:'Kataloğu yalnızca ana yönetici düzenleyebilir'});
+  const {id,unit}=tenderBody;
+  const name=str(tenderBody.name,150),category=str(tenderBody.category,80);
+  if(!name||!category||!units.includes(unit))return res.status(400).json({error:'Ürün adı, kategori ve birim zorunludur'});
+  const catalog=await readCatalog();
+  if(id&&!catalog.some(product=>product.id===id))return res.status(404).json({error:'Katalog ürünü bulunamadı'});
+  if(catalog.some(product=>product.id!==id&&product.name.localeCompare(name,'tr',{sensitivity:'base'})===0))return res.status(409).json({error:'Bu ürün adı zaten katalogda kayıtlı'});
+  const product={id:id||randomUUID(),name,category,unit};
+  const eventId=randomUUID();
+  await write('catalog-events/'+eventId+'.json',{eventId,at:new Date().toISOString(),product});
+  return res.json({product});
 }
 const locations=(await branches()).filter(x=>x.active&&match(a,x)).map(({city,branch})=>({city,branch}));
 if(req.method==='GET'&&req.query?.photo){if(!canView(a,'audits')||!uuid(req.query.photo))return res.status(403).end();const r=await read('audits/'+req.query.photo+'.json');if(!r||!match(a,r)||!r.photo)return res.status(404).end();res.setHeader('Content-Type','image/jpeg');res.setHeader('Content-Disposition','inline');return res.send(Buffer.from(r.photo,'base64'))}
@@ -59,13 +96,26 @@ if(b.action==='account-tender-access'){if(!owner(a))return res.status(403).json(
 if(b.action==='account'){if(!owner(a))return res.status(403).json({error:'Yetkisiz'});return await manage('operations-account',b,a)?res.json({ok:true}):res.status(400).json({error:'Kullanıcı adı, şifre veya şube seçimi geçersiz'})}
 if(b.action==='transition'){
 if(!uuid(b.id)||!stateNames.includes(b.status))return res.status(400).json({error:'Geçersiz işlem'});
-const p='products/'+b.id+'.json',rec=await record(p),r=rec?.value;if(!r||!match(a,r)||!canView(a,'products'))return res.status(404).json({error:'Kayıt bulunamadı'});
+const r=await read('products/'+b.id+'.json');if(!r||!match(a,r)||!canView(a,'products'))return res.status(404).json({error:'Kayıt bulunamadı'});
 const prev=(await state(r)).status;let stage;
-if(prev==='pending'&&['approved','rejected'].includes(b.status)&&canApprove(a))stage='decision';
+if(['approved','rejected'].includes(b.status)&&canApprove(a)&&prev==='pending')stage='decision';
 if(prev==='approved'&&b.status==='dispatched'&&reports(a))stage='dispatched';
 if(prev==='dispatched'&&b.status==='received'&&canRequest(a))stage='received';
-if(!stage)return res.status(403).json({error:'Bu durum değişikliğine yetkiniz yok'});
-await replace(p,{...r,status:b.status,updated_by:a.username,updated_at:new Date().toISOString(),history:[...(r.history||[]),{status:b.status,by:a.username,at:new Date().toISOString()}]},rec.etag);
+if(!stage){
+  const authorized=({approved:canApprove(a),rejected:canApprove(a),dispatched:reports(a),received:canRequest(a)})[b.status];
+  if(!authorized)return res.status(403).json({error:'Bu durum değişikliğine yetkiniz yok'});
+  if(prev===b.status)return res.json({ok:true});
+  return res.status(409).json({error:'Talebin durumu değişti. Listeyi yenileyip tekrar deneyin.'});
+}
+const path='product-events/'+r.id+'/'+stage+'.json';
+try{
+  await write(path,{status:b.status,by:a.username,at:new Date().toISOString()});
+}catch(error){
+  // A concurrent decision or a retry after a lost response uses the same event path.
+  const saved=await read(path);
+  if(!saved)throw error;
+  if(saved.status!==b.status)return res.status(409).json({error:'Bu talep için başka bir karar kaydedildi. Listeyi yenileyin.'});
+}
 return res.json({ok:true})}
 if(!types.includes(b.action)||!canView(a,b.action))return res.status(400).json({error:'Geçersiz işlem'});
 const global=b.action==='announcements'&&b.global===true;

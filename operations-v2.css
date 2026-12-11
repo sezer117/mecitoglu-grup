@@ -22,3 +22,27 @@ body.owner-view{color:#24354c;background:#eff4fa;--line:#d9e3f1;--brand:#2855a0;
 .tender-bids{border:1px solid var(--line);border-radius:12px;background:#f8fafc;padding:14px;margin:15px 0}.bid-table{min-width:850px;font-size:13px}.bid-table td:nth-child(3){white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:650}.tender-bids details{margin-top:12px}.tender-bids summary{cursor:pointer;font-weight:650;color:var(--brand-dark)}
 
 #documentArchive form input[type=checkbox]{margin-right:8px}#documentArchive form label:has(input[type=checkbox]){font-weight:400;font-size:14px;line-height:1.5;background:var(--brand-soft);padding:10px;border-radius:8px}
+
+.product-field{position:relative;min-width:0}.product-field input{width:100%}.product-suggestions{position:absolute;z-index:3;top:100%;left:0;right:0;max-height:15rem;overflow:auto;background:white;color:#242424;border:1px solid var(--line);border-radius:9px;box-shadow:0 8px 18px #0002}.product-suggestions [role=option]{padding:.65rem .75rem;cursor:pointer}.product-suggestions [role=option]:hover,.product-suggestions [aria-selected=true]{background:#f4eee0}
+.product-tabs{margin-bottom:1rem}
+.product-request-form{max-width:64rem}
+.product-entry,.catalog-fields{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);gap:.75rem;align-items:end}
+.product-entry{grid-template-columns:minmax(0,2.2fr) minmax(0,1fr) minmax(0,1fr) auto;padding:.85rem;margin-top:.65rem;border:1px solid var(--line);border-radius:12px;background:#faf9f6}
+.product-entry label,.catalog-fields label{display:block;margin:0}
+.product-entry :is(input,select),.catalog-fields :is(input,select){margin-bottom:0;width:100%}
+.product-entry button{min-height:42px}
+.product-suggestions small{display:block;color:#59564f;font-size:.8125rem}
+.product-submit{justify-content:flex-end}
+.product-history-card summary{cursor:pointer}
+.product-history-card summary .status{margin-inline-start:.6rem}
+.product-history-card summary small{display:block;margin:.45rem 0 0 1rem}
+.status.pending{background:#fff0c3;color:#6c4800}
+.status.approved,.status.received{background:#e1f4e9;color:#145331}
+.status.dispatched{background:#e3edfa;color:#253e68}
+.status.rejected{background:#f9e5e3;color:#842d29}
+@media(max-width:640px){
+  .product-entry,.catalog-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .product-entry .product-field,.catalog-fields label:first-child{grid-column:1/-1}
+  .product-entry button{grid-column:2;justify-self:end}
+  .product-submit{position:sticky;bottom:0;z-index:2;padding:.6rem 0;background:white}
+}
