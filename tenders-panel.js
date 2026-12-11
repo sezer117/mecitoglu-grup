@@ -19,9 +19,51 @@ function sameDocument(req,doc){const key=standardKey(req);return key?key===stand
 function alertList(n,data,open){n.append(make('h2','İhale ve evrak hatırlatmaları'));if(!data.reminders.length)n.append(make('p','Önümüzdeki 30 günde yenilenecek kayıtlı ISO, TSE veya ustalık belgesi yok.','muted'));for(const r of data.reminders){const p=make('p',r.holder+' — '+r.name+' · '+dayText(r.days));p.style.color=r.days<=7?'#b91c1c':'#a16207';n.append(p)}if(open)n.append(button('İhale ve evrak merkezine git',open))}
 export async function showTenderReminders(n,open){n.append(make('p','Belge hatırlatmaları yükleniyor…'));try{const d=await post(null,true);n.replaceChildren();alertList(n,d,open)}catch(e){n.replaceChildren(make('p','İhale hatırlatmaları alınamadı: '+e.message,'muted'))}}
 let generation=0,tenderSearchQuery='';
+function addTenderImport(root,tenders) {
+  const section=make('details');
+  section.append(make('summary','İlanları toplu içe aktar'));
+  const form=make('form');
+  const input=field(form,'Hazırlanan ilan kayıt dosyası','manifest','file',true);
+  input.accept='.json,application/json';
+  const submitButton=submit(form,'İlanları içe aktar');
+  const progress=make('p');
+  progress.setAttribute('role','status');
+  const failures=make('ul');
+  section.append(form,progress,failures);
+  root.append(section);
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    submitButton.disabled=true;
+    failures.replaceChildren();
+    try {
+      const rows=JSON.parse(await input.files[0].text());
+      if(!Array.isArray(rows)||rows.length<1||rows.length>300)throw Error('Kayıt dosyasında 1–300 ilan olmalıdır.');
+      let saved=0, skipped=0, completed=0;
+      for(const row of rows) {
+        try {
+          const existingTitle=row.existingTitle;
+          const match=existingTitle?tenders.find(t=>t.title===existingTitle&&t.date===row.date&&!t.archived):null;
+          if(existingTitle&&!match)throw Error('Mevcut ihale kaydı bulunamadı.');
+          const result=await post(match?{action:'tender-attach',id:match.id,pdf:row.pdf,pdfRequirements:row.pdfRequirements}:{...row,action:'tender-import'});
+          if(result.duplicate)skipped++;else saved++;
+        } catch(error) {
+          failures.append(make('li',(row?.title||'İlan')+' — '+error.message));
+        }
+        completed++;
+        progress.textContent=completed+' / '+rows.length+' işlendi · '+saved+' kaydedildi · '+skipped+' mevcut · '+failures.childElementCount+' hata';
+      }
+      section.append(button('İhale listesini yenile',()=>showTenderCenter(true,progress.textContent,true)));
+    } catch(error) {
+      progress.textContent=error.message;
+    } finally {
+      submitButton.disabled=false;
+    }
+  };
+}
 export async function showTenderCenter(owner,successMessage='',focusList=false){const g=++generation,root=$('tenderCenter');if(!root)return;root.replaceChildren(make('p','İhale arşivi yükleniyor…'));let d;try{d=await post()}catch(e){if(g===generation)root.replaceChildren(make('p',e.message));return}if(g!==generation)return;root.replaceChildren();const notice=make('p',successMessage);notice.setAttribute('role','status');if(successMessage)notice.className='tender-saved';root.append(notice);const alerts=make('article');alertList(alerts,d);root.append(alerts);
 const archiveLink=make('a','Belgelerimiz — tüm kişi ve firma evrakları');archiveLink.href='#documents';archiveLink.className='document-archive-link';root.append(archiveLink);
 root.append(make('p','İlanı veya şartnameyi PDF yükleyin. Yapay zekâ alanları ve istenen belgeleri çıkarır. Katılımcıyı seçin, sonucu PDF ile karşılaştırıp onaylayın. Dosya başına 2,8 MB.','muted'));
+if(owner) addTenderImport(root,d.tenders);
 const grid=make('div',undefined,'grid2');root.append(grid);const tenderForm=make('form'),docForm=make('form');grid.append(tenderForm,docForm);let editTender=null,editDoc=null,busy=false,pendingPDF=null,pendingAnalysis=null;
 const th=make('h2','Yeni ihale kaydı'),dh=make('h2','Yeni evrak kaydı');tenderForm.append(th);docForm.append(dh);
 const aiBox=make('article');aiBox.append(make('h2','PDF’den otomatik ihale oluştur'),make('p','İlan veya şartnameyi yükleyin; belge analiz için Vercel AI Gateway üzerinden yapay zekâya gönderilir. Sadece kamuya açık ihale belgelerini kullanın. Analiz kullanım ücreti doğurabilir.','muted'));const aiFile=make('input');aiFile.type='file';aiFile.accept='application/pdf,.pdf';aiBox.append(aiFile);const aiStatus=make('p','');aiStatus.setAttribute('role','status');const aiDetails=make('div');const aiButton=button('PDF’yi analiz et',async()=>{if(busy)return;busy=true;aiButton.disabled=true;aiStatus.textContent='PDF okunuyor, ihale şartları çıkarılıyor…';aiDetails.replaceChildren();try{const f=await readPDF(aiFile.files[0]);const {analysis:x}=await post({action:'tender-analyze',pdf:f});editTender=null;pendingPDF=f;pendingAnalysis=x;tenderForm.reset();th.textContent='PDF’den çıkarılan ihale — kontrol edin';for(const k of ['title','institution','city','date','time'])tenderForm.elements[k].value=x[k]||'';tenderForm.elements.requirements.value=x.requirements.map(r=>r.name).join('\n');const notes=[['Muhammen bedel',x.estimatedAmount],['Geçici teminat',x.temporaryGuarantee],['Kesin teminat',x.finalGuarantee],['İhale usulü',x.procedure],['Teslim / ihale yeri',x.submissionAddress],['Süre',x.duration],['Diğer şartlar',x.otherConditions]].filter(z=>z[1]).map(z=>z.join(': '));for(const r of x.requirements)if(r.condition||r.page)notes.push(r.name+': '+r.condition+(r.page?' (PDF s. '+r.page+')':''));for(const w of x.warnings)notes.push('KONTROL: '+w);tenderForm.elements.note.value=notes.join('\n').slice(0,3000);aiDetails.append(make('strong','Çıkarılan '+x.requirements.length+' belge'),make('p',x.warnings.join(' · '),'muted'));for(const r of x.requirements)aiDetails.append(make('p',r.name+(r.condition?' — '+r.condition:'')+(r.page?' (PDF s. '+r.page+')':'')));aiStatus.textContent='Analiz tamamlandı. Katılımcıyı seçip bilgileri kontrol edin; kaydettiğinizde PDF de arşivlenir.';updatePreview()}catch(e){aiStatus.textContent=e.message}finally{busy=false;aiButton.disabled=false}},'');aiBox.append(aiButton,aiStatus,aiDetails);root.insertBefore(aiBox,grid);
@@ -44,7 +86,7 @@ const fold=v=>String(v||'').toLocaleLowerCase('tr-TR').normalize('NFD').replace(
 function matchRequirement(q,name,condition=''){const n=fold(name+' '+condition),words=n.split(' ');if(q==='tse')return words.includes('tse')||/turk standar[dt]lari enstitusu/.test(n)||words.some((w,i)=>w==='ts'&&/^\d/.test(words[i+1]||''));return n.includes(q)||n.replace(/ /g,'').includes(q.replace(/ /g,''))}
 function runIndex(r,f){if(!confirm('Bu ihale PDF’si yapay zekâ ile analiz edilecek. Kullanım ücreti oluşabilir. Devam edilsin mi?'))return;run(()=>post({action:'tender-index-file',id:r.id,fileId:f.id}),'PDF belge listesi güncellendi.',true)}
 function drawSearch(){results.replaceChildren();const q=fold(query.value);if(!q)return;const found=[];for(const r of rows){const recorded=(r.requirements||[]).filter(v=>matchRequirement(q,v));const fileMatches=(r.files||[]).filter(f=>Array.isArray(f.requirementIndex)).map(f=>({f,matches:f.requirementIndex.filter(v=>matchRequirement(q,v.name,v.condition))})).filter(v=>v.matches.length);if(recorded.length||fileMatches.length)found.push({r,recorded,fileMatches})}
-results.append(make('p',found.length+' ihale bulundu.','muted'));for(const {r,recorded,fileMatches} of found){const item=make('div',undefined,'tender-search-result');item.append(make('strong',r.title),make('p',[r.institution,r.city,r.date,r.archived?'Arşivde':participationLabel[r.participation]].filter(Boolean).join(' · '),'muted'));
+results.append(make('p',found.length+' ihale bulundu.','muted'));for(const {r,recorded,fileMatches} of found){const item=make('div',undefined,'tender-search-result');item.append(make('strong',r.title),make('p',[r.institution,r.city,r.date,r.applicant?r.applicant+' adına':'',r.archived?'Arşivde':participationLabel[r.participation]].filter(Boolean).join(' · '),'muted'));
 for(const {f,matches} of fileMatches){const p=make('p');p.append(fileLink(f));item.append(p);for(const m of matches)item.append(make('p',m.name+(m.condition?' — '+m.condition:'')+(m.page?' · PDF s. '+m.page:''),'tender-search-evidence'))}
 if(recorded.length){item.append(make('p','Kayıtlı evrak listesinde: '+recorded.join(', ')));if(!fileMatches.length){item.append(make('p','Bu eşleşme ihale evrak listesinden geliyor; hangi PDF’de geçtiği henüz doğrulanmadı.','muted'));for(const f of r.files||[]){const p=make('p');p.append(fileLink(f));item.append(p)}}}
 if(!(r.files||[]).length)item.append(make('p','Bu ihaleye henüz PDF eklenmemiş.','muted'));results.append(item)}
