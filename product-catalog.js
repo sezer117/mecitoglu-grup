@@ -23,7 +23,6 @@ const products = [
   "Çay",
   "Çekirdek",
   "Çiçek çeşitleri",
-  "Çorba kasesi",
   "Çorba kâsesi",
   "Çöp poşeti",
   "Dalin şampuan",
@@ -87,17 +86,31 @@ function normalize(value) {
     .replace(/\p{M}/gu, '').replaceAll('ı', 'i').replace(/\s+/g, ' ');
 }
 
-const index = products.map(name => ({name, search: normalize(name)}));
+export const units = ['Adet', 'Koli', 'Paket', 'Kg', 'Litre', 'Kutu', 'Kasa', 'Gram'];
 
-export function findProducts(value) {
+export const initialCatalog = products.map(name => ({
+  id: 'seed-' + encodeURIComponent(name),
+  name,
+  category: '',
+  unit: 'Adet'
+}));
+
+export function findProducts(value, catalog = initialCatalog) {
   const query = normalize(value);
   if (!query) return [];
 
   const prefixes = [];
   const partial = [];
-  for (const {name, search} of index) {
-    if (search.startsWith(query)) prefixes.push(name);
-    else if (query.length > 1 && search.includes(query)) partial.push(name);
+  for (const product of catalog) {
+    const search = normalize(product.name);
+    if (search.startsWith(query)) prefixes.push(product);
+    else if (query.length > 1 && search.includes(query)) partial.push(product);
   }
   return prefixes.concat(partial).slice(0, 10);
+}
+
+export function splitQuantity(value = '') {
+  const match = /^(\S+)\s+(.+)$/.exec(value);
+  const unit = match && units.find(entry => normalize(entry) === normalize(match[2]));
+  return unit ? [match[1], unit] : [value, value ? '' : 'Adet'];
 }

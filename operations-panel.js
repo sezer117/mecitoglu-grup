@@ -1,7 +1,7 @@
-import {findProducts} from './product-catalog.js?v=1';
+import {findProducts,initialCatalog,splitQuantity,units} from './product-catalog.js?v=2';
 import {showTenderCenter,showTenderReminders,showDocumentArchive} from './tenders-panel.js?v=20261211-tender-status';
 const $=id=>document.getElementById(id);
-let data=null,busy=false,active='home',shipping=false,edits={product:null,personnel:null,audits:null};
+let data=null,busy=false,active='home',productView=null,edits={product:null,personnel:null,audits:null};
 const say=t=>$('notice').textContent=t;
 const el=(tag,t,cls)=>{const n=document.createElement(tag);if(t!==undefined)n.textContent=t;if(cls)n.className=cls;return n};
 const key=x=>JSON.stringify([x.city,x.branch]);
@@ -12,12 +12,12 @@ const moduleNames={products:'Ürün ve sevkiyat',personnel:'Personel ve izin',au
 const menuDefs=[['home','Ana sayfa'],['tenders','İhale ve evrak merkezi','tenders'],['documents','Belgelerimiz','tenders'],['product',moduleNames.products,'products'],['personnel',moduleNames.personnel,'personnel'],['audits',moduleNames.audits,'audits'],['announcements',moduleNames.announcements,'announcements'],['alerts','Müşteri yorumları','reports'],['reports','İşletme raporları','reports'],['activity','Sorumlu işlem takibi','owner'],['accounts','Kullanıcılar ve yetkiler','owner'],['guide','Kullanım rehberi']];
 const allowed=m=>!m||(m==='owner'?data?.owner:m==='reports'?data?.canReports:m==='tenders'?data?.canTender:data?.modules?.includes(m));
 const owns=r=>data.owner||r.created_by===data.username;
-async function api(body){const r=await fetch('/api/operations',body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'}:{cache:'no-store'});const d=await r.json();if(!r.ok){const e=Error(d.error||'İşlem başarısız');e.status=r.status;throw e}return d}
+async function api(body,query=''){const r=await fetch('/api/operations'+query,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'}:{cache:'no-store'});const d=await r.json();if(!r.ok){const e=Error(d.error||'İşlem başarısız');e.status=r.status;throw e}return d}
 const button=(t,fn,cls)=>{const b=el('button',t,cls);b.type='button';b.onclick=fn;return b};
 function sidebar(open){$('sidebar').hidden=!open;$('shade').hidden=!open||!matchMedia('(max-width:760px)').matches;document.body.classList.toggle('menu-open',open);$('menuToggle').setAttribute('aria-expanded',String(open))}
 $('menuToggle').onclick=()=>{if(data)sidebar($('sidebar').hidden)};
 $('shade').onclick=()=>sidebar(false);
-function showView(id){const def=menuDefs.find(x=>x[0]===id);if(!def||!allowed(def[2]))id='home';active=id;for(const s of document.querySelectorAll('.view'))s.hidden=s.id!==id;for(const b of $('menu').querySelectorAll('button'))b.setAttribute('aria-current',b.dataset.view===id?'page':'false');if(location.hash!=='#'+id)history.replaceState(null,'','#'+id);if(matchMedia('(max-width:760px)').matches)sidebar(false);window.scrollTo(0,0);if(id==='tenders')showTenderCenter(data.owner);if(id==='documents')showDocumentArchive(data.owner)}
+function showView(id){const def=menuDefs.find(x=>x[0]===id);if(!def||!allowed(def[2]))id='home';active=id;for(const s of document.querySelectorAll('.view'))s.hidden=s.id!==id;for(const b of $('menu').querySelectorAll('button'))b.setAttribute('aria-current',b.dataset.view===id?'page':'false');if(location.hash!=='#'+id)history.replaceState(null,'','#'+id);if(matchMedia('(max-width:760px)').matches)sidebar(false);window.scrollTo(0,0);if(id==='tenders')showTenderCenter(data.owner);if(id==='documents')showDocumentArchive(data.owner);if(id==='product')loadCatalog()}
 function menu(){const n=$('menu');n.replaceChildren();for(const [id,label,mod] of menuDefs){if(!allowed(mod))continue;const b=button(label,()=>showView(id));b.dataset.view=id;b.setAttribute('aria-current',active===id?'page':'false');n.append(b)}if(data.owner||data.canReports){const a=el('a',data.owner?'Anket ve site yönetimi':'Anketler ve müşteri yorumları');a.href='/yonetim.html';n.append(a)}}
 window.addEventListener('hashchange',()=>{if(data)showView(location.hash.slice(1))});
 $('logout').onclick=async()=>{try{await fetch('/api/admin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'logout'})});location.replace('/yonetim.html')}catch{say('Çıkış yapılamadı.')}};
@@ -38,8 +38,8 @@ async function send(body,done,feedback){
 function list(target,rows,draw){const n=$(target);n.replaceChildren();if(!rows.length)n.append(el('p','Henüz kayıt yok.','muted'));for(const r of rows){const a=el('article');draw(a,r);n.append(a)}}
 function metadata(a,r){a.append(el('p',(r.global?'Tüm işletmeler':r.city+' / '+r.branch)+' · '+date(r.created_at)+' · '+r.created_by,'muted'))}
 function simple(a,r){a.append(el('h3',r.title));metadata(a,r);if(r.note)a.append(el('p',r.note));if(r.updated_by)a.append(el('p','Son düzenleme: '+r.updated_by,'muted'))}
-function editProduct(r){const f=$('productForm');edits.product=r.id;f.elements.location.value=key(r);f.elements.location.disabled=true;$('items').replaceChildren();for(const i of r.items)addItem(i);$('productHeading').textContent='Ürün talebini düzenle';$('cancelProduct').hidden=false;showView('product');setShipping(false);f.scrollIntoView({behavior:'smooth'})}
-function resetProduct(){edits.product=null;$('productForm').elements.location.disabled=false;$('items').replaceChildren();addItem();$('productHeading').textContent='Yeni ürün talebi';$('cancelProduct').hidden=true}
+function editProduct(r){const f=$('productForm');edits.product=r.id;f.elements.location.value=key(r);f.elements.location.disabled=true;$('items').replaceChildren();for(const i of r.items)addItem(i);$('productHeading').textContent='Ürün talebini düzenle';$('productForm').querySelector('[type=submit]').textContent='Değişiklikleri Kaydet';$('cancelProduct').hidden=false;showView('product');setProductView('new');f.scrollIntoView({behavior:'smooth'})}
+function resetProduct(){edits.product=null;$('productForm').elements.location.disabled=false;$('items').replaceChildren();addItem();$('productHeading').textContent='Yeni ürün talebi';$('productForm').querySelector('[type=submit]').textContent='Talebi Gönder';$('cancelProduct').hidden=true}
 function printList(rows,title){
 if(!rows.length){say('Yazdırılacak kayıt bulunmuyor.');return}
 const sheet=$('printSheet');sheet.replaceChildren();const head=el('div',undefined,'print-header');const img=el('img');img.src='/assets/images/logo.jpeg';img.alt='';const brand=el('div');brand.append(el('strong','MECİTOĞLU GRUP CATERING'),el('h1',title),el('p','Çıktı tarihi: '+date(new Date().toISOString())));head.append(img,brand);sheet.append(head);
@@ -48,11 +48,33 @@ for(const r of sorted){const section=el('section',undefined,'print-request');sec
 const prev=document.title;document.title='Mecitoglu-'+title+'-'+(data?.today||'');const restore=()=>{document.title=prev;sheet.replaceChildren()};window.addEventListener('afterprint',restore,{once:true});window.print()
 }
 const productFilter=rows=>rows.filter(r=>$('productLocation').value==='all'||key(r)===$('productLocation').value);
-const tabRows=()=>productFilter(data.products.filter(r=>(shipping?['approved','dispatched','received']:['pending','approved','rejected']).includes(r.status)));
-$('printProducts').onclick=()=>printList(tabRows(),shipping?'Sevkiyat ve teslimat listesi':'Ürün talep listesi');
-$('productLocation').onchange=()=>{if(data)render()};
-function productRow(a,r){
-  a.append(el('span',statuses[r.status]||r.status,'status '+r.status));
+const managesProducts=()=>data.canApprove||data.canDispatch;
+const requestRows=()=>productFilter(data.products)
+  .filter(r=>managesProducts()||!data.canRequest||$('productScope').value==='all'||r.created_by===data.username)
+  .sort((a,b)=>Number(b.status==='pending')-Number(a.status==='pending'));
+const shippingRows=()=>productFilter(data.products.filter(r=>['approved','dispatched','received'].includes(r.status)));
+$('printProducts').onclick=()=>productView==='shipping'
+  ?printList(shippingRows(),'Sevkiyat ve teslimat listesi')
+  :printList(requestRows(),'Ürün talep listesi');
+$('productLocation').onchange=()=>{if(data)renderProductLists()};
+$('productScope').onchange=()=>{if(data)renderProductLists()};
+function renderProductLists(){
+  const open=new Set([...$('products').querySelectorAll('details[open]')].map(detail=>detail.dataset.request));
+  list('products',requestRows(),(article,request)=>{
+    const details=el('details',undefined,'product-history-card');
+    details.dataset.request=request.id;
+    details.open=open.has(request.id)||(managesProducts()&&request.status==='pending');
+    const heading=el('summary');
+    heading.append(el('strong',request.branch),el('span',statuses[request.status],'status '+request.status),
+      el('small',date(request.created_at)+' · '+request.items.length+' ürün kalemi'));
+    details.append(heading);
+    productRow(details,request,false);
+    article.append(details);
+  });
+  list('shipping',shippingRows(),productRow);
+}
+function productRow(a,r,showStatus=true){
+  if(showStatus)a.append(el('span',statuses[r.status]||r.status,'status '+r.status));
   metadata(a,r);
   const items=el('ul');
   for(const item of r.items)items.append(el('li',item.name+' — '+item.quantity));
@@ -109,17 +131,76 @@ $('commentLocation').onchange=renderComments;$('commentKind').onchange=renderCom
 const deputyPresets=[['mustafa.tekin','Mustafa Tekin'],['orhan.turgutalp','Orhan Turgutalp'],['ayhan.turgutalp','Ayhan Turgutalp']];
 function accountType(){const d=$('accountType').value==='deputy';$('branchPermissions').hidden=d;$('deputyHint').hidden=!d;$('deputyPresets').hidden=!d}
 $('accountType').onchange=accountType;$('deputyPreset').onchange=()=>{const p=deputyPresets.find(x=>x[0]===$('deputyPreset').value);if(!p)return;const f=$('accountForm');f.elements.username.value=p[0];f.elements.displayName.value=p[1];f.elements.password.value=''};
-function render(){list('products',productFilter(data.products.filter(r=>['pending','approved','rejected'].includes(r.status))).sort((a,b)=>Number(b.status==='pending')-Number(a.status==='pending')),productRow);list('shipping',productFilter(data.products.filter(r=>['approved','dispatched','received'].includes(r.status))),productRow);list('personnelRows',data.personnel,(a,r)=>{simple(a,r);if(r.start)a.append(el('p',r.start+' — '+r.end));if(data.canPersonnel&&owns(r))a.append(button('Düzenle',()=>editRecord('personnel',r),'secondary'))});list('auditsRows',data.audits,(a,r)=>{simple(a,r);if(r.date)a.append(el('p',r.date+' · '+r.result));if(r.hasPhoto){const link=el('a');link.href='/api/operations?photo='+encodeURIComponent(r.id);link.target='_blank';link.rel='noopener';const img=el('img');img.className='thumb';img.alt='Denetim fotoğrafı';img.loading='lazy';img.src=link.href;link.append(img);a.append(link)}if(data.canAudits&&owns(r))a.append(button('Düzenle',()=>editRecord('audits',r),'secondary'))});list('announcementsRows',data.announcements,simple);renderComments();home();branchReport();activityList();const ov=$('overview');ov.replaceChildren();const grid=el('div',undefined,'stat-grid');for(const [module,t,num] of [['products','Onay bekleyen ürün',data.products.filter(r=>r.status==='pending').length],['products','Sevkiyatta',data.products.filter(r=>r.status==='dispatched').length],['announcements','Duyuru',data.announcements.length],['owner','Aktif işletme',data.locations.length],['owner','Aktif sorumlu',data.accounts.filter(a=>a.enabled).length],['reports','Açık müşteri bildirimi',data.alerts.filter(r=>r.status!=='resolved').length]]){if(allowed(module)){const a=el('article');a.append(el('strong',String(num)),el('span',t));grid.append(a)}}ov.append(grid);if(data.owner){const activeAccounts=data.accounts.filter(r=>r.enabled),archived=data.accounts.filter(r=>!r.enabled);$('archivedCount').textContent=String(archived.length);list('archivedRows',archived,(a,r)=>{a.append(el('strong',displayName(r)+' · '+r.username),el('p','Giriş kapatıldı','muted'))});list('accountRows',activeAccounts,(a,r)=>{a.append(el('strong',displayName(r)+' · '+r.username+' · '+(r.deputy?'Yönetici yardımcısı · ':'')+(r.enabled?'Aktif':'Kapalı')));a.append(el('p',(r.allBranches?'Tüm işletmeler':(r.scopes?.length?r.scopes:[r]).map(x=>x.city+' / '+x.branch).join('; '))));a.append(el('p','Menüler: '+(r.modules||((r.requestProducts||r.approveProducts)?['products']:[])).map(m=>moduleNames[m]||m).join(', '),'muted'));if(r.tenderEligible){const l=el('label'),c=el('input');c.type='checkbox';c.checked=!!r.tenderAccess;c.onchange=async()=>{if(busy){c.checked=!c.checked;return}busy=true;c.disabled=true;try{await api({action:'account-tender-access',username:r.username,enabled:c.checked});await refresh();say('İhale ve evrak yetkisi güncellendi.')}catch(e){c.checked=!c.checked;say(e.message)}finally{busy=false;c.disabled=false}};l.append(c,document.createTextNode(' İhale ve evrak merkezine erişebilir'));a.append(l)}if(r.enabled)a.append(button('Yetkileri düzenle',()=>{const f=$('accountForm');f.elements.accountType.value=r.deputy?'deputy':'branch';$('deputyPreset').value='';accountType();f.elements.username.value=r.username;f.elements.displayName.value=r.displayName||'';f.elements.password.value='';for(const k of ['allBranches','requestProducts','approveProducts','editPersonnel','editAudits'])f.elements[k].checked=!!r[k];const keys=(r.scopes?.length?r.scopes:[r]).map(key);for(const c of $('scopes').querySelectorAll('input'))c.checked=keys.includes(c.value);for(const c of f.querySelectorAll('[name=modules]'))c.checked=(r.modules||[]).includes(c.value);scope();f.scrollIntoView()},'secondary'));a.append(button('Hesabı kaldır',()=>{if(confirm(displayName(r)+' hesabının giriş yetkisi kapatılsın mı? Geçmiş işlemler silinmez.'))send({action:'account-disable',username:r.username})},'danger-button'))})}}
-function setShipping(v){shipping=v;$('requestArea').hidden=v;$('shippingArea').hidden=!v;$('productTab').classList.toggle('secondary',v);$('shippingTab').classList.toggle('secondary',!v)}
-$('productTab').onclick=()=>setShipping(false);$('shippingTab').onclick=()=>setShipping(true);setShipping(false);
-function setup(){const k=data.locations.map(key).join('|');if($('panel').dataset.locations!==k){$('panel').dataset.locations=k;for(const f of document.querySelectorAll('select[name=location]')){const prev=f.value;f.replaceChildren(...data.locations.map(x=>new Option(x.city+' / '+x.branch,key(x))));if([...f.options].some(o=>o.value===prev))f.value=prev}const pf=$('productLocation'),pv=pf.value;pf.replaceChildren(new Option('Tüm yetkili işletmeler','all'),...data.locations.map(x=>new Option(x.city+' / '+x.branch,key(x))));if([...pf.options].some(o=>o.value===pv))pf.value=pv;if(data.canReports){for(const id of ['reportLocation','commentLocation']){const sel=$(id),prev=sel.value;sel.replaceChildren(new Option('Tüm işletmeler','all'),...data.locations.map(x=>new Option(x.city+' / '+x.branch,key(x))));if([...sel.options].some(o=>o.value===prev))sel.value=prev}}if(data.owner){const old=[...$('scopes').querySelectorAll('input:checked')].map(c=>c.value);$('scopes').replaceChildren();for(const x of data.locations){const l=el('label'),c=el('input');c.type='checkbox';c.value=key(x);c.checked=old.includes(c.value);l.append(c,document.createTextNode(' '+x.city+' / '+x.branch));$('scopes').append(l)}scope()}}document.body.classList.toggle('owner-view',data.canReports);$('identity').textContent=data.username;$('panelLabel').textContent=data.owner?'YÖNETİCİ PANELİ':data.deputy?'YÖNETİCİ YARDIMCISI':'ŞUBE SORUMLUSU';$('welcomeRole').textContent=data.owner?'GENEL YÖNETİM':data.deputy?'YÖNETİM VE ONAY':'ŞUBE ÇALIŞMA ALANI';$('greeting').textContent='Hoş geldiniz, '+(data.owner?'Sezer Bey':displayName(data));$('dashboardDate').textContent=new Date().toLocaleDateString('tr-TR',{dateStyle:'long',timeZone:'Europe/Istanbul'});$('welcomeText').textContent=data.canReports?'İşletmelerin çalışmalarını ve müşteri memnuniyetini tek yerden takip edin.':'Yaptığınız işlemleri bildirin, taleplerinizi ve teslimatlarınızı takip edin.';$('logout').hidden=false;$('loginHint').hidden=true;$('productForm').hidden=!data.canRequest;$('personnelForm').hidden=!data.canPersonnel;$('auditsForm').hidden=!data.canAudits;$('announcementsForm').hidden=!data.owner;const f=$('personnelForm');if(!f.elements.start.value)f.elements.start.value=data.today;if(!f.elements.end.value)f.elements.end.value=data.today;if(!$('auditsForm').elements.date.value)$('auditsForm').elements.date.value=data.today;$('auditsForm').elements.date.max=data.today;for(const a of document.querySelectorAll('[data-guide-module]'))a.hidden=!allowed(a.dataset.guideModule);menu();$('panel').hidden=false;if(!menuDefs.some(x=>x[0]===active&&allowed(x[2])))showView('home')}
+function render(){renderProductLists();list('personnelRows',data.personnel,(a,r)=>{simple(a,r);if(r.start)a.append(el('p',r.start+' — '+r.end));if(data.canPersonnel&&owns(r))a.append(button('Düzenle',()=>editRecord('personnel',r),'secondary'))});list('auditsRows',data.audits,(a,r)=>{simple(a,r);if(r.date)a.append(el('p',r.date+' · '+r.result));if(r.hasPhoto){const link=el('a');link.href='/api/operations?photo='+encodeURIComponent(r.id);link.target='_blank';link.rel='noopener';const img=el('img');img.className='thumb';img.alt='Denetim fotoğrafı';img.loading='lazy';img.src=link.href;link.append(img);a.append(link)}if(data.canAudits&&owns(r))a.append(button('Düzenle',()=>editRecord('audits',r),'secondary'))});list('announcementsRows',data.announcements,simple);renderComments();home();branchReport();activityList();const ov=$('overview');ov.replaceChildren();const grid=el('div',undefined,'stat-grid');for(const [module,t,num] of [['products','Onay bekleyen ürün',data.products.filter(r=>r.status==='pending').length],['products','Sevkiyatta',data.products.filter(r=>r.status==='dispatched').length],['announcements','Duyuru',data.announcements.length],['owner','Aktif işletme',data.locations.length],['owner','Aktif sorumlu',data.accounts.filter(a=>a.enabled).length],['reports','Açık müşteri bildirimi',data.alerts.filter(r=>r.status!=='resolved').length]]){if(allowed(module)){const a=el('article');a.append(el('strong',String(num)),el('span',t));grid.append(a)}}ov.append(grid);if(data.owner){const activeAccounts=data.accounts.filter(r=>r.enabled),archived=data.accounts.filter(r=>!r.enabled);$('archivedCount').textContent=String(archived.length);list('archivedRows',archived,(a,r)=>{a.append(el('strong',displayName(r)+' · '+r.username),el('p','Giriş kapatıldı','muted'))});list('accountRows',activeAccounts,(a,r)=>{a.append(el('strong',displayName(r)+' · '+r.username+' · '+(r.deputy?'Yönetici yardımcısı · ':'')+(r.enabled?'Aktif':'Kapalı')));a.append(el('p',(r.allBranches?'Tüm işletmeler':(r.scopes?.length?r.scopes:[r]).map(x=>x.city+' / '+x.branch).join('; '))));a.append(el('p','Menüler: '+(r.modules||((r.requestProducts||r.approveProducts)?['products']:[])).map(m=>moduleNames[m]||m).join(', '),'muted'));if(r.tenderEligible){const l=el('label'),c=el('input');c.type='checkbox';c.checked=!!r.tenderAccess;c.onchange=async()=>{if(busy){c.checked=!c.checked;return}busy=true;c.disabled=true;try{await api({action:'account-tender-access',username:r.username,enabled:c.checked});await refresh();say('İhale ve evrak yetkisi güncellendi.')}catch(e){c.checked=!c.checked;say(e.message)}finally{busy=false;c.disabled=false}};l.append(c,document.createTextNode(' İhale ve evrak merkezine erişebilir'));a.append(l)}if(r.enabled)a.append(button('Yetkileri düzenle',()=>{const f=$('accountForm');f.elements.accountType.value=r.deputy?'deputy':'branch';$('deputyPreset').value='';accountType();f.elements.username.value=r.username;f.elements.displayName.value=r.displayName||'';f.elements.password.value='';for(const k of ['allBranches','requestProducts','approveProducts','editPersonnel','editAudits'])f.elements[k].checked=!!r[k];const keys=(r.scopes?.length?r.scopes:[r]).map(key);for(const c of $('scopes').querySelectorAll('input'))c.checked=keys.includes(c.value);for(const c of f.querySelectorAll('[name=modules]'))c.checked=(r.modules||[]).includes(c.value);scope();f.scrollIntoView()},'secondary'));a.append(button('Hesabı kaldır',()=>{if(confirm(displayName(r)+' hesabının giriş yetkisi kapatılsın mı? Geçmiş işlemler silinmez.'))send({action:'account-disable',username:r.username})},'danger-button'))})}}
+const productTabs={new:'newProductTab',requests:'productTab',shipping:'shippingTab',catalog:'catalogTab'};
+function setProductView(view){
+  productView=view;
+  for(const [name,id] of Object.entries(productTabs)){
+    const tab=$(id);
+    tab.classList.toggle('secondary',name!==view);
+    tab.setAttribute('aria-pressed',String(name===view));
+    $(tab.getAttribute('aria-controls')).hidden=name!==view;
+  }
+  $('productListTools').hidden=view!=='requests'&&view!=='shipping';
+  $('productScopeLabel').hidden=view!=='requests'||managesProducts()||!data.canRequest;
+  if(view==='catalog')loadCatalog();
+}
+for(const [view,id] of Object.entries(productTabs))$(id).onclick=()=>setProductView(view);
+let catalog=initialCatalog;
+let catalogLoad;
+const catalogForm=$('catalogForm');
+const catalogNotice=$('catalogNotice');
+catalogForm.elements.unit.replaceChildren(...units.map(unit=>new Option(unit,unit)));
+function catalogPicker(id=catalogForm.elements.record.value){
+  const select=catalogForm.elements.record;
+  select.replaceChildren(new Option('Yeni ürün',''),...catalog.map(product=>new Option(product.name,product.id)));
+  if(catalog.some(product=>product.id===id))select.value=id;
+}
+catalogForm.elements.record.onchange=()=>{
+  const product=catalog.find(entry=>entry.id===catalogForm.elements.record.value);
+  catalogForm.elements.productName.value=product?.name||'';
+  catalogForm.elements.category.value=product?.category||'';
+  catalogForm.elements.unit.value=product?.unit||'Adet';
+};
+function loadCatalog(){
+  if(catalogLoad)return catalogLoad;
+  catalogLoad=api(undefined,'?catalog=1').then(result=>{
+    catalog=result.catalog;
+    if(data.owner)catalogPicker();
+  }).catch(error=>{
+    if(data.owner)catalogNotice.textContent=error.message;
+  }).finally(()=>{catalogLoad=null});
+  return catalogLoad;
+}
+catalogForm.onsubmit=async event=>{
+  event.preventDefault();
+  if(!data?.owner||busy)return;
+  busy=true;
+  const submit=catalogForm.querySelector('button[type=submit]');
+  submit.disabled=true;
+  try{
+    const fields=catalogForm.elements;
+    const {product}=await api({action:'catalog-save',id:fields.record.value,name:fields.productName.value,
+      category:fields.category.value,unit:fields.unit.value});
+    await catalogLoad;
+    catalog=[...catalog.filter(entry=>entry.id!==product.id),product].sort((a,b)=>a.name.localeCompare(b.name,'tr'));
+    catalogPicker(product.id);
+    fields.record.onchange();
+    catalogNotice.textContent='Ürün kataloğa kaydedildi.';
+  }catch(error){
+    catalogNotice.textContent=error.message;
+  }finally{busy=false;submit.disabled=false}
+};
+function setup(){const k=data.locations.map(key).join('|');if($('panel').dataset.locations!==k){$('panel').dataset.locations=k;for(const f of document.querySelectorAll('select[name=location]')){const prev=f.value;f.replaceChildren(...data.locations.map(x=>new Option(x.city+' / '+x.branch,key(x))));if([...f.options].some(o=>o.value===prev))f.value=prev}const pf=$('productLocation'),pv=pf.value;pf.replaceChildren(new Option('Tüm yetkili işletmeler','all'),...data.locations.map(x=>new Option(x.city+' / '+x.branch,key(x))));if([...pf.options].some(o=>o.value===pv))pf.value=pv;if(data.canReports){for(const id of ['reportLocation','commentLocation']){const sel=$(id),prev=sel.value;sel.replaceChildren(new Option('Tüm işletmeler','all'),...data.locations.map(x=>new Option(x.city+' / '+x.branch,key(x))));if([...sel.options].some(o=>o.value===prev))sel.value=prev}}if(data.owner){const old=[...$('scopes').querySelectorAll('input:checked')].map(c=>c.value);$('scopes').replaceChildren();for(const x of data.locations){const l=el('label'),c=el('input');c.type='checkbox';c.value=key(x);c.checked=old.includes(c.value);l.append(c,document.createTextNode(' '+x.city+' / '+x.branch));$('scopes').append(l)}scope()}}document.body.classList.toggle('owner-view',data.canReports);$('identity').textContent=data.username;$('panelLabel').textContent=data.owner?'YÖNETİCİ PANELİ':data.deputy?'YÖNETİCİ YARDIMCISI':'ŞUBE SORUMLUSU';$('welcomeRole').textContent=data.owner?'GENEL YÖNETİM':data.deputy?'YÖNETİM VE ONAY':'ŞUBE ÇALIŞMA ALANI';$('greeting').textContent='Hoş geldiniz, '+(data.owner?'Sezer Bey':displayName(data));$('dashboardDate').textContent=new Date().toLocaleDateString('tr-TR',{dateStyle:'long',timeZone:'Europe/Istanbul'});$('welcomeText').textContent=data.canReports?'İşletmelerin çalışmalarını ve müşteri memnuniyetini tek yerden takip edin.':'Yaptığınız işlemleri bildirin, taleplerinizi ve teslimatlarınızı takip edin.';$('logout').hidden=false;$('loginHint').hidden=true;$('newProductTab').hidden=!data.canRequest;$('catalogTab').hidden=!data.owner;$('productTab').textContent=managesProducts()||!data.canRequest?'Ürün Talepleri':'Taleplerim';if(!productView||$(productTabs[productView]).hidden)setProductView(data.canRequest&&!managesProducts()?'new':'requests');$('personnelForm').hidden=!data.canPersonnel;$('auditsForm').hidden=!data.canAudits;$('announcementsForm').hidden=!data.owner;const f=$('personnelForm');if(!f.elements.start.value)f.elements.start.value=data.today;if(!f.elements.end.value)f.elements.end.value=data.today;if(!$('auditsForm').elements.date.value)$('auditsForm').elements.date.value=data.today;$('auditsForm').elements.date.max=data.today;for(const a of document.querySelectorAll('[data-guide-module]'))a.hidden=!allowed(a.dataset.guideModule);menu();$('panel').hidden=false;if(!menuDefs.some(x=>x[0]===active&&allowed(x[2])))showView('home')}
 let initial=true;async function refresh(){try{data=await api();setup();render();if(initial){initial=false;showView(location.hash.slice(1)||'home');if(!matchMedia('(max-width:760px)').matches)sidebar(true)}say('')}catch(e){$('panel').hidden=true;$('loginHint').hidden=false;sidebar(false);say(e.status===401?'Önce yönetim panelinden giriş yapın.':e.message);throw e}}
 let productInputId=0;
 function addItem(item={}){
-  const row=el('div',undefined,'row');
+  const row=el('div',undefined,'product-entry');
   const field=el('div',undefined,'product-field');
   const name=el('input');
   const quantity=el('input');
+  const unitSelect=el('select');
+  const [amount,unit]=splitQuantity(item.quantity);
   const options=el('div',undefined,'product-suggestions');
   options.id='product-suggestions-'+(++productInputId);
   options.setAttribute('role','listbox');
@@ -137,11 +218,15 @@ function addItem(item={}){
   name.maxLength=150;
   name.className='productName';
   name.value=item.name||'';
-  quantity.placeholder='Örn. 2 koli';
-  quantity.setAttribute('aria-label','Miktar ve birim');
+  quantity.placeholder='Örn. 2';
+  quantity.inputMode='decimal';
+  quantity.setAttribute('aria-label','Miktar');
   quantity.maxLength=60;
   quantity.className='productQuantity';
-  quantity.value=item.quantity||'';
+  quantity.value=amount;
+  unitSelect.className='productUnit';
+  unitSelect.replaceChildren(...units.map(option=>new Option(option,option)),new Option('Özel / birimsiz',''));
+  unitSelect.value=unit;
 
   let matches=[];
   let selected=-1;
@@ -151,16 +236,18 @@ function addItem(item={}){
     name.removeAttribute('aria-activedescendant');
   }
   function choose(product){
-    name.value=product;
+    name.value=product.name;
+    unitSelect.value=product.unit;
     close();
     quantity.focus();
   }
   function suggest(){
     close();
     selected=-1;
-    matches=findProducts(name.value);
+    matches=findProducts(name.value,catalog);
     options.replaceChildren(...matches.map((product,index)=>{
-      const option=el('div',product);
+      const option=el('div',product.name);
+      if(product.category)option.append(el('small',product.category));
       option.id=options.id+'-'+index;
       option.setAttribute('role','option');
       option.setAttribute('aria-selected','false');
@@ -200,14 +287,41 @@ function addItem(item={}){
       choose(matches[selected]);
     }
   });
-  field.append(name,options);
-  row.append(field,quantity,button('Kaldır',()=>{
+  function label(text,input){
+    const wrapper=el('label',text);
+    wrapper.append(input);
+    return wrapper;
+  }
+  field.append(label('Ürün ara',name),options);
+  row.append(field,label('Miktar',quantity),label('Birim',unitSelect),button('Kaldır',()=>{
     if($('items').children.length>1)row.remove();
+    else {name.value='';quantity.value='';unitSelect.value='Adet';name.focus()}
   },'secondary'));
   $('items').append(row);
+  return name;
 }
-$('addItem').onclick=()=>{if($('items').children.length<200)addItem();else say('Bir talebe en fazla 200 ürün eklenebilir.')};addItem();$('cancelProduct').onclick=resetProduct;
-$('productForm').onsubmit=e=>{e.preventDefault();const f=e.target,items=[...$('items').children].map(r=>({name:r.querySelector('.productName').value,quantity:r.querySelector('.productQuantity').value}));if(!f.elements.location.value)return say('İşletme seçiniz.');send({action:'products',...loc(f.elements.location.value),...(edits.product?{id:edits.product}:{}),items},resetProduct)};
+$('addItem').onclick=()=>{
+  if($('items').children.length<200)addItem().focus();
+  else say('Bir talebe en fazla 200 ürün eklenebilir.');
+};
+addItem();
+$('cancelProduct').onclick=resetProduct;
+$('productForm').onsubmit=event=>{
+  event.preventDefault();
+  const form=event.target;
+  if(!form.elements.location.value)return say('İşletme seçiniz.');
+  const items=[...$('items').children].map(row=>{
+    const name=row.querySelector('.productName').value.trim();
+    const amount=row.querySelector('.productQuantity').value.trim();
+    const unit=row.querySelector('.productUnit').value;
+    return {name,quantity:amount&&[amount,unit].filter(Boolean).join(' ')};
+  });
+  if(items.some(item=>!item.name||!item.quantity))return say('Her ürün için ad ve miktar girin.');
+  send({action:'products',...loc(form.elements.location.value),...(edits.product?{id:edits.product}:{}),items},()=>{
+    resetProduct();
+    setProductView('requests');
+  });
+};
 $('cancelPersonnel').onclick=()=>resetRecord('personnel');$('cancelAudit').onclick=()=>resetRecord('audits');
 $('personnelForm').onsubmit=e=>{e.preventDefault();const f=e.target;send({action:'personnel',...loc(f.elements.location.value),...(edits.personnel?{id:edits.personnel}:{}),name:f.elements.name.value,category:f.elements.category.value,start:f.elements.start.value,end:f.elements.end.value,note:f.elements.note.value},()=>resetRecord('personnel'))};
 async function photo64(file){if(!file||file.size>20000000)throw Error('En fazla 20 MB boyutunda fotoğraf seçin.');const bmp=await createImageBitmap(file);try{const scale=Math.min(1,1500/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(bmp.width*scale));c.height=Math.max(1,Math.round(bmp.height*scale));const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(bmp,0,0,c.width,c.height);let s=c.toDataURL('image/jpeg',.8).split(',')[1];if(s.length>1700000)s=c.toDataURL('image/jpeg',.5).split(',')[1];if(!s||s.length>1700000)throw Error('Daha küçük fotoğraf seçin.');return s}finally{bmp.close()}}
