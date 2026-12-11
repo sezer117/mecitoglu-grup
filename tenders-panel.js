@@ -18,7 +18,7 @@ function standardKey(value){const v=String(value||'').normalize('NFKC').toUpperC
 function sameDocument(req,doc){const key=standardKey(req);return key?key===standardKey(doc.kind)||key===standardKey(doc.name):String(req||'').trim().toLocaleLowerCase('tr-TR')===String(doc.name||'').trim().toLocaleLowerCase('tr-TR')}
 function alertList(n,data,open){n.append(make('h2','İhale ve evrak hatırlatmaları'));if(!data.reminders.length)n.append(make('p','Önümüzdeki 30 günde yenilenecek kayıtlı ISO, TSE veya ustalık belgesi yok.','muted'));for(const r of data.reminders){const p=make('p',r.holder+' — '+r.name+' · '+dayText(r.days));p.style.color=r.days<=7?'#b91c1c':'#a16207';n.append(p)}if(open)n.append(button('İhale ve evrak merkezine git',open))}
 export async function showTenderReminders(n,open){n.append(make('p','Belge hatırlatmaları yükleniyor…'));try{const d=await post(null,true);n.replaceChildren();alertList(n,d,open)}catch(e){n.replaceChildren(make('p','İhale hatırlatmaları alınamadı: '+e.message,'muted'))}}
-let generation=0,tenderSearchQuery='';
+let generation=0,tenderSearchQuery='',tenderFilter='pending';
 function addTenderImport(root,tenders) {
   const section=make('details');
   section.append(make('summary','İlanları toplu içe aktar'));
@@ -38,6 +38,23 @@ function addTenderImport(root,tenders) {
     try {
       const rows=JSON.parse(await input.files[0].text());
       if(!Array.isArray(rows)||rows.length<1||rows.length>300)throw Error('Kayıt dosyasında 1–300 ilan olmalıdır.');
+      if(rows.every(row=>row.completed===true)){
+        const ids=rows.map(row=>{
+          const key=row.importKey||'';
+          const id=[key.slice(0,8),key.slice(8,12),key.slice(12,16),key.slice(16,20),key.slice(20,32)].join('-');
+          const tender=tenders.find(t=>!t.archived&&(row.existingTitle?t.title===row.existingTitle&&t.date===row.date:t.id===id));
+          if(!tender)throw Error('İhale kaydı bulunamadı: '+row.title);
+          return tender.id;
+        });
+        let count=0;
+        for(let offset=0;offset<ids.length;offset+=20){
+          const result=await post({action:'tender-complete-batch',ids:ids.slice(offset,offset+20)});
+          count+=result.count;
+          progress.textContent=count+' / '+ids.length+' ihale Biten olarak işaretlendi.';
+        }
+        section.append(button('İhale listesini yenile',()=>{tenderFilter='completed';showTenderCenter(true,progress.textContent,true)}));
+        return;
+      }
       let saved=0, skipped=0, completed=0;
       for(const row of rows) {
         try {
@@ -77,7 +94,15 @@ const archive=(type,r)=>{if(confirm(r.archived?'Arşivden geri alınsın mı?':'
 const registered=make('section',undefined,'registered-tenders');registered.id='registeredTenders';registered.append(make('h2','Kayıtlı ihalelerimiz'));root.append(registered);
 if(successMessage&&focusList)registered.append(make('p',successMessage,'tender-saved'));
 const participationLabel={pending:'Bekliyor',entered:'Girildi', 'not-entered':'Girilmedi'};
-const groups=[['pending','Bekleyen ihaleler'],['entered','Girilen ihaleler'],['not-entered','Girilmeyen ihaleler']];
+const groups=[
+  ['pending','Bekleyen',r=>!r.archived&&!isCompleted(r)&&(r.participation||'pending')==='pending'],
+  ['entered','Girilen',r=>!r.archived&&r.participation==='entered'],
+  ['not-entered','Girilmeyen',r=>!r.archived&&r.participation==='not-entered'],
+  ['completed','Biten',r=>!r.archived&&isCompleted(r)]
+];
+function isCompleted(r){return r.completed||['Kazanıldı','Kaybedildi','İptal'].includes(r.status)}
+if(owner&&d.tenders.some(r=>r.archived))groups.push(['archived','Arşivlenen',r=>r.archived]);
+
 const rows=[...d.tenders].sort((a,b)=>(a.date||'9999-12-31').localeCompare(b.date||'9999-12-31')||(a.time||'').localeCompare(b.time||''));
 
 const searchBox=make('article',undefined,'tender-search-box');searchBox.append(make('h3','Geçmiş ihalelerde belge ara'),make('p','TSE, TS 13284, ISO 22000, ustalık belgesi veya başka bir evrak yazın. Analiz edilen PDF’lerde belge şartı ve varsa sayfa numarası gösterilir.','muted'));
@@ -86,7 +111,7 @@ const fold=v=>String(v||'').toLocaleLowerCase('tr-TR').normalize('NFD').replace(
 function matchRequirement(q,name,condition=''){const normalizeStandard=v=>v.replace(/\btse\s*(?=\d)/g,'ts ');q=normalizeStandard(q);const n=normalizeStandard(fold(name+' '+condition)),words=n.split(' ');if(q==='tse')return words.includes('tse')||/turk standar[dt]lari enstitusu/.test(n)||words.some((w,i)=>w==='ts'&&/^\d/.test(words[i+1]||''));return n.includes(q)||n.replace(/ /g,'').includes(q.replace(/ /g,''))}
 function runIndex(r,f){if(!confirm('Bu ihale PDF’si yapay zekâ ile analiz edilecek. Kullanım ücreti oluşabilir. Devam edilsin mi?'))return;run(()=>post({action:'tender-index-file',id:r.id,fileId:f.id}),'PDF belge listesi güncellendi.',true)}
 function drawSearch(){results.replaceChildren();const q=fold(query.value);if(!q)return;const found=[];for(const r of rows){const recorded=(r.requirements||[]).filter(v=>matchRequirement(q,v));const fileMatches=(r.files||[]).filter(f=>Array.isArray(f.requirementIndex)).map(f=>({f,matches:f.requirementIndex.filter(v=>matchRequirement(q,v.name,v.condition))})).filter(v=>v.matches.length);if(recorded.length||fileMatches.length)found.push({r,recorded,fileMatches})}
-results.append(make('p',found.length+' ihale bulundu.','muted'));for(const {r,recorded,fileMatches} of found){const item=make('div',undefined,'tender-search-result');item.append(make('strong',r.title),make('p',[r.institution,r.city,r.date,r.applicant?r.applicant+' adına':'',r.archived?'Arşivde':participationLabel[r.participation]].filter(Boolean).join(' · '),'muted'));
+results.append(make('p',found.length+' ihale bulundu.','muted'));for(const {r,recorded,fileMatches} of found){const item=make('div',undefined,'tender-search-result');item.append(make('strong',r.title),make('p',[r.institution,r.city,r.date,r.applicant?r.applicant+' adına':'',r.archived?'Arşivde':isCompleted(r)?'Biten':participationLabel[r.participation]].filter(Boolean).join(' · '),'muted'));
 for(const {f,matches} of fileMatches){const p=make('p');p.append(fileLink(f));item.append(p);for(const m of matches)item.append(make('p',m.name+(m.condition?' — '+m.condition:'')+(m.page?' · PDF s. '+m.page:''),'tender-search-evidence'))}
 if(recorded.length){item.append(make('p','Kayıtlı evrak listesinde: '+recorded.join(', ')));if(!fileMatches.length){item.append(make('p','Bu eşleşme ihale evrak listesinden geliyor; hangi PDF’de geçtiği henüz doğrulanmadı.','muted'));for(const f of r.files||[]){const p=make('p');p.append(fileLink(f));item.append(p)}}}
 if(!(r.files||[]).length)item.append(make('p','Bu ihaleye henüz PDF eklenmemiş.','muted'));results.append(item)}
@@ -97,7 +122,7 @@ if(oldFiles.length){const backlog=make('details',undefined,'tender-index-backlog
 
 const list=make('div');registered.append(list);
 function drawTenderGroup(title,items){const group=make('div',undefined,'tender-group');group.append(make('h3',title+' ('+items.length+')'));if(!items.length)group.append(make('p','Kayıt yok.','muted'));
-for(const r of items){const details=make('details',undefined,'tender-record');const summary=make('summary');const name=make('div',undefined,'tender-record-name');name.append(make('strong',r.title),make('small',[r.institution,r.city,r.applicant].filter(Boolean).join(' · ')));const badges=make('div',undefined,'tender-record-meta');badges.append(make('span',r.date?(r.date.split('-').reverse().join('.')+(r.time?' · '+r.time:'')):'Tarih belirtilmedi','status'),make('span',r.dateEntry==='complete'?'Tarih / saat girildi':'Tarih / saat eksik','status '+(r.dateEntry==='complete'?'approved':'pending')),make('span',r.status||'Hazırlanıyor','status'),make('span',participationLabel[r.participation]||'Bekliyor','status '+(r.participation==='entered'?'approved':r.participation==='not-entered'?'task-missing':'pending')));summary.append(name,badges);details.append(summary);
+for(const r of items){const details=make('details',undefined,'tender-record');const summary=make('summary');const name=make('div',undefined,'tender-record-name');name.append(make('strong',r.title),make('small',[r.institution,r.city,r.applicant].filter(Boolean).join(' · ')));const badges=make('div',undefined,'tender-record-meta');badges.append(make('span',r.date?(r.date.split('-').reverse().join('.')+(r.time?' · '+r.time:'')):'Tarih belirtilmedi','status'),make('span',r.dateEntry==='complete'?'Tarih / saat girildi':'Tarih / saat eksik','status '+(r.dateEntry==='complete'?'approved':'pending')),make('span',r.completed&&r.status==='Hazırlanıyor'?'Biten':r.status||'Hazırlanıyor','status'),make('span',isCompleted(r)&&r.participation==='pending'?'Katılım teyitsiz':participationLabel[r.participation]||'Bekliyor','status '+(r.participation==='entered'?'approved':r.participation==='not-entered'?'task-missing':'pending')));summary.append(name,badges);details.append(summary);
 const a=make('div',undefined,'tender-record-detail');a.append(make('p',r.note||''),make('p',stamp(r),'muted'));
 if(!r.archived){const controls=make('div',undefined,'toolbar');const label=make('label','İhaleye katılım durumu');const select=make('select');for(const [value,text] of Object.entries(participationLabel))select.append(new Option(text,value));select.value=r.participation||'pending';select.onchange=()=>run(()=>post({action:'tender-participation',id:r.id,participation:select.value}),'Katılım durumu kaydedildi.',true);label.append(select);controls.append(label);a.append(controls)}
 
@@ -118,7 +143,22 @@ if(formDetails)bidSection.append(formDetails);a.append(bidSection);
 
 const counts=r.checklist.filter(x=>x.status==='review').length;a.append(make('strong',counts+' / '+r.checklist.length+' belge arşivde mevcut, uygunluğu kontrol edilecek'));const ul=make('ul');for(const c of r.checklist){const li=make('li',(c.status==='review'?'Mevcut — kontrol edin':c.status==='expired'?'İhale tarihinde süresi dolmuş':'Eksik')+' · '+c.name);li.style.color=c.status==='review'?'#15803d':'#b91c1c';for(const doc of c.documents)li.append(document.createTextNode(' · '),fileLink(doc.file));ul.append(li)}a.append(ul,make('h4','İhale PDF arşivi'));for(const f of r.files){const p=make('p');p.append(fileLink(f),document.createTextNode(' · '+stamp(f)));a.append(p)}if(!r.archived){const f=make('form');field(f,'İlan / şartname PDF ekle','pdf','file',true);submit(f,'PDF arşivle');f.onsubmit=e=>{e.preventDefault();run(async()=>post({action:'tender-attach',id:r.id,pdf:await readPDF(f.elements.pdf.files[0])}))};a.append(f,button('İhaleyi / belge listesini düzenle',()=>{editTender=r.id;pendingPDF=null;pendingAnalysis=null;th.textContent='İhaleyi düzenle';for(const k of ['title','institution','city','applicant','date','time','status','note'])tenderForm.elements[k].value=r[k]||'';tenderForm.elements.requirements.value=r.requirements.join('\n');updatePreview();tenderForm.scrollIntoView({behavior:'smooth'})}))}if(owner)a.append(button(r.archived?'Arşivden çıkar':'Arşive kaldır',()=>archive('tender',r)));
 details.append(a);group.append(details)}list.append(group)}
-for(const [key,title] of groups)drawTenderGroup(title,rows.filter(r=>!r.archived&&(r.participation||'pending')===key));if(owner&&rows.some(r=>r.archived))drawTenderGroup('Arşivlenen ihaleler',rows.filter(r=>r.archived));
+const filters=make('div',undefined,'toolbar');
+filters.setAttribute('aria-label','İhale durumu filtreleri');
+registered.insertBefore(filters,searchBox);
+function showFilteredTenders(){
+  filters.replaceChildren();
+  list.replaceChildren();
+  for(const [key,title,accepts] of groups){
+    const items=rows.filter(accepts);
+    const filter=button(title+' ('+items.length+')',()=>{tenderFilter=key;showFilteredTenders()},tenderFilter===key?'':'secondary');
+    filter.setAttribute('aria-pressed',String(tenderFilter===key));
+    filters.append(filter);
+    if(tenderFilter===key)drawTenderGroup(title+' ihaleler',items);
+  }
+}
+if(!groups.some(([key])=>key===tenderFilter))tenderFilter='pending';
+showFilteredTenders();
 if(focusList)requestAnimationFrame(()=>registered.scrollIntoView({behavior:'smooth',block:'start'}));
 }
 
