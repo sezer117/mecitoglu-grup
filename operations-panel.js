@@ -1,4 +1,5 @@
-import {findProducts,initialCatalog,splitQuantity,units} from './product-catalog.js?v=2';
+import {findProducts,initialCatalog,splitQuantity,units} from './product-catalog.js?v=3';
+import {combineItems,eligibleGroups,locationKey,similarPairs} from './shipment-tools.js?v=1';
 import {showTenderCenter,showTenderReminders,showDocumentArchive} from './tenders-panel.js?v=20261211-tender-status';
 const $=id=>document.getElementById(id);
 let data=null,busy=false,active='home',productView=null,edits={product:null,personnel:null,audits:null};
@@ -44,7 +45,7 @@ function printList(rows,title){
 if(!rows.length){say('Yazdırılacak kayıt bulunmuyor.');return}
 const sheet=$('printSheet');sheet.replaceChildren();const head=el('div',undefined,'print-header');const img=el('img');img.src='/assets/images/logo.jpeg';img.alt='';const brand=el('div');brand.append(el('strong','MECİTOĞLU GRUP CATERING'),el('h1',title),el('p','Çıktı tarihi: '+date(new Date().toISOString())));head.append(img,brand);sheet.append(head);
 const sorted=[...rows].sort((a,b)=>(a.city+' / '+a.branch).localeCompare(b.city+' / '+b.branch,'tr')||b.created_at.localeCompare(a.created_at));
-for(const r of sorted){const section=el('section',undefined,'print-request');section.append(el('h2',r.city+' / '+r.branch),el('p','Talep no: '+r.id+' | Tarih: '+date(r.created_at)),el('p','Talep eden: '+r.created_by+' | Durum: '+(statuses[r.status]||r.status)));if(r.updated_by)section.append(el('p','Son işlem: '+r.updated_by+' · '+date(r.updated_at)));const table=el('table'),thead=el('thead'),tr=el('tr');for(const t of ['Sıra','Ürün adı','Miktar / birim','Hazırlanan / teslim'])tr.append(el('th',t));thead.append(tr);table.append(thead);const body=el('tbody');(r.items||[]).forEach((item,i)=>{const row=el('tr');for(const v of [String(i+1),item.name,item.quantity,''])row.append(el('td',v));body.append(row)});table.append(body);section.append(table);const sig=el('div',undefined,'print-sign');for(const t of ['Talep eden','Hazırlayan / onaylayan','Teslim alan'])sig.append(el('span',t+' / İmza'));section.append(sig);sheet.append(section)}
+for(const r of sorted){const section=el('section',undefined,'print-request');if(r.combined)section.classList.add('compact-shipment');section.append(el('h2',r.city+' / '+r.branch),el('p',(r.combined?'Sevkiyat no: ':'Talep no: ')+r.id+' | Tarih: '+date(r.created_at)),el('p',(r.combined?'Birleştiren: ':'Talep eden: ')+r.created_by+' | Durum: '+(statuses[r.status]||r.status)));if(r.combined)section.append(el('p','Birleştirilen '+r.sourceIds.length+' talep: '+r.sourceIds.map(id=>id.slice(0,8)).join(', ')));if(r.updated_by)section.append(el('p','Son işlem: '+r.updated_by+' · '+date(r.updated_at)));const table=el('table'),thead=el('thead'),tr=el('tr');for(const t of ['Sıra','Ürün adı','Miktar / birim','Hazırlanan / teslim'])tr.append(el('th',t));thead.append(tr);table.append(thead);const body=el('tbody');(r.items||[]).forEach((item,i)=>{const row=el('tr');for(const v of [String(i+1),item.name,item.quantity,''])row.append(el('td',v));body.append(row)});table.append(body);section.append(table);const sig=el('div',undefined,'print-sign');for(const t of ['Talep eden','Hazırlayan / onaylayan','Teslim alan'])sig.append(el('span',t+' / İmza'));section.append(sig);sheet.append(section)}
 const prev=document.title;document.title='Mecitoglu-'+title+'-'+(data?.today||'');const restore=()=>{document.title=prev;sheet.replaceChildren()};window.addEventListener('afterprint',restore,{once:true});window.print()
 }
 const productFilter=rows=>rows.filter(r=>$('productLocation').value==='all'||key(r)===$('productLocation').value);
@@ -52,10 +53,78 @@ const managesProducts=()=>data.canApprove||data.canDispatch;
 const requestRows=()=>productFilter(data.products)
   .filter(r=>managesProducts()||!data.canRequest||$('productScope').value==='all'||r.created_by===data.username)
   .sort((a,b)=>Number(b.status==='pending')-Number(a.status==='pending'));
-const shippingRows=()=>productFilter(data.products.filter(r=>['approved','dispatched','received'].includes(r.status)));
-$('printProducts').onclick=()=>productView==='shipping'
-  ?printList(shippingRows(),'Sevkiyat ve teslimat listesi')
-  :printList(requestRows(),'Ürün talep listesi');
+const shippingRows=()=>productFilter([
+  ...data.products.filter(r=>['approved','dispatched','received'].includes(r.status)&&!r.shipment_id),
+  ...(data.shipments||[]).map(s=>({...s,combined:true}))
+]).sort((a,b)=>Number(b.status==='approved')-Number(a.status==='approved')||b.created_at.localeCompare(a.created_at));
+const mergeCandidates=()=>eligibleGroups(productFilter(data.products));
+function askMerge(rows){
+  if(rows.length>50||rows.reduce((n,r)=>n+r.items.length,0)>1500){say('Bu şubede çok fazla talep var. Birleştirme için en fazla 50 talep ve 1500 ürün satırı seçilebilir.');return}
+  const dialog=el('dialog',undefined,'merge-dialog');
+  const title=el('h2',rows[0].branch+' · Sevkiyat birleştirme');
+  dialog.setAttribute('aria-label',title.textContent);
+  dialog.append(title,el('p',rows.length+' onaylı talep bulundu. Birleştirirseniz eski talepler saklanır ve tek sevkiyat formu hazırlanır.'));
+  const chosen=el('div',undefined,'merge-sources');
+  for(const r of rows) chosen.append(el('p',date(r.created_at)+' · '+r.created_by+' · '+r.items.length+' satır','muted'));
+  dialog.append(chosen);
+  const pairs=similarPairs(rows),selected=new Map();
+  const review=el('div',undefined,'merge-review');
+  if(pairs.length){
+    review.append(el('h3','Benzer ürünleri kontrol edin'),el('p','Yalnızca gerçekten aynı olan ürünleri işaretleyin. Marka, boyut veya çeşit farklıysa ayrı bırakın.','muted'));
+    for(const pair of pairs.slice(0,50)){
+      const label=el('label'),check=el('input');check.type='checkbox';
+      check.onchange=()=>{
+        if(check.checked)selected.set(pair.from,{from:pair.from,to:pair.to,check});
+        else if(selected.get(pair.from)?.check===check)selected.delete(pair.from);
+        for(const c of review.querySelectorAll('input'))if(c!==check&&selected.get(c.dataset.from)?.check!==c&&c.dataset.from===pair.from)c.checked=false;
+        update();
+      };check.dataset.from=pair.from;
+      label.append(check,document.createTextNode(' '+pair.fromName+' = '+pair.toName));review.append(label);
+    }
+    dialog.append(review);
+  }
+  const preview=el('div',undefined,'merge-preview'),feedback=el('p',undefined,'muted');
+  feedback.setAttribute('role','status');
+  const bar=el('div',undefined,'toolbar');
+  const cancel=button('Ayrı bırak',()=>dialog.close(),'secondary');
+  const approve=button('Onayla ve birleştir',async()=>{
+    if(busy)return;busy=true;approve.disabled=cancel.disabled=true;feedback.textContent='Kaydediliyor…';
+    try{
+      await api({action:'shipment-merge',...loc(key(rows[0])),ids:rows.map(r=>r.id),aliases:aliases()});
+      dialog.close();await refresh();setProductView('shipping');say('Talepler tek sevkiyat listesinde birleştirildi.');
+    }catch(e){feedback.textContent=e.message}
+    finally{busy=false;cancel.disabled=false;update(false)}
+  });
+  const aliases=()=>[...selected.values()].map(({from,to})=>({from,to}));
+  function update(clear=true){
+    preview.replaceChildren();
+    if(clear)feedback.textContent='';
+    try{
+      const items=combineItems(rows,aliases());
+      preview.append(el('h3','Tek sevkiyat listesi · '+items.length+' satır'));
+      const table=el('table'),head=el('thead'),header=el('tr');header.append(el('th','Ürün'),el('th','Toplam miktar'));head.append(header);table.append(head);
+      const body=el('tbody');
+      for(const i of items){const tr=el('tr');tr.append(el('td',i.name),el('td',i.quantity));body.append(tr)}
+      table.append(body);preview.append(table);approve.disabled=busy;
+    }catch(e){feedback.textContent=e.message;approve.disabled=true}
+  }
+  bar.append(cancel,approve);dialog.append(preview,feedback,bar);document.body.append(dialog);
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
+  update();dialog.showModal();
+}
+function dispatchPrompt(r){
+  const group=mergeCandidates().find(rows=>rows.some(row=>row.id===r.id));
+  if(group&&confirm(r.branch+' için '+group.length+' onaylı liste var. Birleştirme önizlemesini açalım mı?')){askMerge(group);return false}
+  return true;
+}
+$('printProducts').onclick=()=>{
+  if(productView==='shipping'){
+    const candidates=mergeCandidates();
+    if(data.canDispatch&&candidates.length&&confirm(candidates.length+' şubede birleştirilebilecek talepler var. Önce birleştirmeyi incelemek ister misiniz?'))return askMerge(candidates[0]);
+    printList(shippingRows(),'Sevkiyat ve teslimat listesi');
+  }else printList(requestRows(),'Ürün talep listesi');
+};
 $('productLocation').onchange=()=>{if(data)renderProductLists()};
 $('productScope').onchange=()=>{if(data)renderProductLists()};
 function renderProductLists(){
@@ -71,11 +140,20 @@ function renderProductLists(){
     productRow(details,request,false);
     article.append(details);
   });
-  list('shipping',shippingRows(),productRow);
+  const suggestions=$('mergeSuggestions');suggestions.replaceChildren();
+  if(data.canDispatch)for(const rows of mergeCandidates()){
+    const box=el('article',undefined,'merge-suggestion');
+    box.append(el('h3',rows[0].city+' / '+rows[0].branch),el('p',rows.length+' onaylı liste birleştirilebilir. Tek sevkiyat formu hazırlayın.'));
+    box.append(button('Birleştirmeyi incele',()=>askMerge(rows)));
+    suggestions.append(box);
+  }
+  list('shipping',shippingRows(),(article,r)=>productRow(article,r));
 }
 function productRow(a,r,showStatus=true){
   if(showStatus)a.append(el('span',statuses[r.status]||r.status,'status '+r.status));
   metadata(a,r);
+  if(r.combined)a.append(el('p',r.sourceIds.length+' talep birleştirildi · Orijinal talepler geçmişte saklanır.','muted'));
+  if(r.shipment_id)a.append(el('p','Birleşik sevkiyata bağlı ('+r.shipment_count+' talep).','muted'));
   const items=el('ul');
   for(const item of r.items)items.append(el('li',item.name+' — '+item.quantity));
   a.append(items);
@@ -84,10 +162,12 @@ function productRow(a,r,showStatus=true){
   const feedback=el('div');
   feedback.setAttribute('role','status');
   const transition=(status,label,message,cls)=>bar.append(button(label,async()=>{
-    if(busy||!confirm(r.city+' / '+r.branch+' — '+message))return;
+    if(busy)return;
+    if(status==='dispatched'&&!r.combined&&!dispatchPrompt(r))return;
+    if(!confirm(r.city+' / '+r.branch+' — '+message))return;
     const controls=[...bar.querySelectorAll('button')];
     controls.forEach(control=>{control.disabled=true});
-    try{await send({action:'transition',id:r.id,status},undefined,feedback)}
+    try{await send(r.combined?{action:'shipment-transition',...loc(key(r)),id:r.id,status}:{action:'transition',id:r.id,status},undefined,feedback)}
     finally{controls.forEach(control=>{control.disabled=false})}
   },cls));
   if(r.status==='pending'){
@@ -97,9 +177,13 @@ function productRow(a,r,showStatus=true){
     }
     if(data.canRequest&&owns(r))bar.append(button('Düzenle / ürün ekle',()=>editProduct(r),'secondary'));
   }
-  if(r.status==='approved'&&data.canDispatch)transition('dispatched','Sevkiyata çıkar','Ürünler sevkiyata çıkarıldı olarak kaydedilsin mi?');
-  if(r.status==='dispatched'&&data.canRequest)transition('received','Teslim alındı','Teslimat tamamlandı olarak kaydedilsin mi?');
-  bar.append(button('Yazdır / PDF',()=>printList([r],'Ürün talep ve sevkiyat formu'),'secondary'));
+  if(!r.shipment_id&&r.status==='approved'&&data.canDispatch)transition('dispatched','Sevkiyata çıkar','Ürünler sevkiyata çıkarıldı olarak kaydedilsin mi?');
+  if(!r.shipment_id&&r.status==='dispatched'&&data.canRequest)transition('received','Teslim alındı','Teslimat tamamlandı olarak kaydedilsin mi?');
+  if(r.shipment_id)bar.append(button('Birleşik sevkiyatı aç',()=>setProductView('shipping'),'secondary'));
+  else bar.append(button('Yazdır / PDF',()=>{
+    if(r.status==='approved'&&!r.combined&&data.canDispatch&&!dispatchPrompt(r))return;
+    printList([r],r.combined?'Birleşik sevkiyat formu':'Ürün talep ve sevkiyat formu');
+  },'secondary'));
   a.append(bar,feedback);
 }
 function editRecord(kind,r){const f=$(kind+'Form');edits[kind]=r.id;f.elements.location.value=key(r);f.elements.location.disabled=true;f.elements.category.value=r.category||f.elements.category.options[0].value;f.elements.note.value=r.note||'';if(kind==='personnel'){f.elements.name.value=r.name||r.title;f.elements.start.value=r.start||data.today;f.elements.end.value=r.end||data.today;$('cancelPersonnel').hidden=false}else{f.elements.date.value=r.date||data.today;f.elements.result.value=r.result||'';f.elements.photo.required=!r.hasPhoto;f.elements.photo.value='';$('cancelAudit').hidden=false}f.scrollIntoView({behavior:'smooth'})}
@@ -148,6 +232,7 @@ function setProductView(view){
 for(const [view,id] of Object.entries(productTabs))$(id).onclick=()=>setProductView(view);
 let catalog=initialCatalog;
 let catalogLoad;
+let catalogLoadedAt=0;
 const catalogForm=$('catalogForm');
 const catalogNotice=$('catalogNotice');
 catalogForm.elements.unit.replaceChildren(...units.map(unit=>new Option(unit,unit)));
@@ -162,10 +247,12 @@ catalogForm.elements.record.onchange=()=>{
   catalogForm.elements.category.value=product?.category||'';
   catalogForm.elements.unit.value=product?.unit||'Adet';
 };
-function loadCatalog(){
+function loadCatalog(force=false){
   if(catalogLoad)return catalogLoad;
+  if(!force&&Date.now()-catalogLoadedAt<15000)return Promise.resolve();
   catalogLoad=api(undefined,'?catalog=1').then(result=>{
     catalog=result.catalog;
+    catalogLoadedAt=Date.now();
     if(data.owner)catalogPicker();
   }).catch(error=>{
     if(data.owner)catalogNotice.textContent=error.message;
@@ -192,7 +279,7 @@ catalogForm.onsubmit=async event=>{
   }finally{busy=false;submit.disabled=false}
 };
 function setup(){const k=data.locations.map(key).join('|');if($('panel').dataset.locations!==k){$('panel').dataset.locations=k;for(const f of document.querySelectorAll('select[name=location]')){const prev=f.value;f.replaceChildren(...data.locations.map(x=>new Option(x.city+' / '+x.branch,key(x))));if([...f.options].some(o=>o.value===prev))f.value=prev}const pf=$('productLocation'),pv=pf.value;pf.replaceChildren(new Option('Tüm yetkili işletmeler','all'),...data.locations.map(x=>new Option(x.city+' / '+x.branch,key(x))));if([...pf.options].some(o=>o.value===pv))pf.value=pv;if(data.canReports){for(const id of ['reportLocation','commentLocation']){const sel=$(id),prev=sel.value;sel.replaceChildren(new Option('Tüm işletmeler','all'),...data.locations.map(x=>new Option(x.city+' / '+x.branch,key(x))));if([...sel.options].some(o=>o.value===prev))sel.value=prev}}if(data.owner){const old=[...$('scopes').querySelectorAll('input:checked')].map(c=>c.value);$('scopes').replaceChildren();for(const x of data.locations){const l=el('label'),c=el('input');c.type='checkbox';c.value=key(x);c.checked=old.includes(c.value);l.append(c,document.createTextNode(' '+x.city+' / '+x.branch));$('scopes').append(l)}scope()}}document.body.classList.toggle('owner-view',data.canReports);$('identity').textContent=data.username;$('panelLabel').textContent=data.owner?'YÖNETİCİ PANELİ':data.deputy?'YÖNETİCİ YARDIMCISI':'ŞUBE SORUMLUSU';$('welcomeRole').textContent=data.owner?'GENEL YÖNETİM':data.deputy?'YÖNETİM VE ONAY':'ŞUBE ÇALIŞMA ALANI';$('greeting').textContent='Hoş geldiniz, '+(data.owner?'Sezer Bey':displayName(data));$('dashboardDate').textContent=new Date().toLocaleDateString('tr-TR',{dateStyle:'long',timeZone:'Europe/Istanbul'});$('welcomeText').textContent=data.canReports?'İşletmelerin çalışmalarını ve müşteri memnuniyetini tek yerden takip edin.':'Yaptığınız işlemleri bildirin, taleplerinizi ve teslimatlarınızı takip edin.';$('logout').hidden=false;$('loginHint').hidden=true;$('newProductTab').hidden=!data.canRequest;$('catalogTab').hidden=!data.owner;$('productTab').textContent=managesProducts()||!data.canRequest?'Ürün Talepleri':'Taleplerim';if(!productView||$(productTabs[productView]).hidden)setProductView(data.canRequest&&!managesProducts()?'new':'requests');$('personnelForm').hidden=!data.canPersonnel;$('auditsForm').hidden=!data.canAudits;$('announcementsForm').hidden=!data.owner;const f=$('personnelForm');if(!f.elements.start.value)f.elements.start.value=data.today;if(!f.elements.end.value)f.elements.end.value=data.today;if(!$('auditsForm').elements.date.value)$('auditsForm').elements.date.value=data.today;$('auditsForm').elements.date.max=data.today;for(const a of document.querySelectorAll('[data-guide-module]'))a.hidden=!allowed(a.dataset.guideModule);menu();$('panel').hidden=false;if(!menuDefs.some(x=>x[0]===active&&allowed(x[2])))showView('home')}
-let initial=true;async function refresh(){try{data=await api();setup();render();if(initial){initial=false;showView(location.hash.slice(1)||'home');if(!matchMedia('(max-width:760px)').matches)sidebar(true)}say('')}catch(e){$('panel').hidden=true;$('loginHint').hidden=false;sidebar(false);say(e.status===401?'Önce yönetim panelinden giriş yapın.':e.message);throw e}}
+let initial=true;async function refresh(){try{data=await api();setup();render();if(active==='product')loadCatalog();if(initial){initial=false;showView(location.hash.slice(1)||'home');if(!matchMedia('(max-width:760px)').matches)sidebar(true)}say('')}catch(e){$('panel').hidden=true;$('loginHint').hidden=false;sidebar(false);say(e.status===401?'Önce yönetim panelinden giriş yapın.':e.message);throw e}}
 let productInputId=0;
 function addItem(item={}){
   const row=el('div',undefined,'product-entry');
@@ -247,7 +334,7 @@ function addItem(item={}){
     matches=findProducts(name.value,catalog);
     options.replaceChildren(...matches.map((product,index)=>{
       const option=el('div',product.name);
-      if(product.category)option.append(el('small',product.category));
+      if(product.category)option.append(el('small',product.category+' · '+product.unit));
       option.id=options.id+'-'+index;
       option.setAttribute('role','option');
       option.setAttribute('aria-selected','false');
@@ -259,6 +346,7 @@ function addItem(item={}){
     name.setAttribute('aria-expanded',String(!options.hidden));
   }
   name.addEventListener('input',suggest);
+  name.addEventListener('focus',()=>{loadCatalog().then(()=>{if(document.activeElement===name)suggest()})});
   name.addEventListener('blur',event=>{
     if(!options.contains(event.relatedTarget))close();
   });
@@ -320,6 +408,7 @@ $('productForm').onsubmit=event=>{
   send({action:'products',...loc(form.elements.location.value),...(edits.product?{id:edits.product}:{}),items},()=>{
     resetProduct();
     setProductView('requests');
+    Promise.resolve(catalogLoad).then(()=>loadCatalog(true));
   });
 };
 $('cancelPersonnel').onclick=()=>resetRecord('personnel');$('cancelAudit').onclick=()=>resetRecord('audits');
@@ -331,3 +420,4 @@ function scope(){const all=$('accountForm').elements.allBranches.checked;for(con
 $('accountForm').elements.allBranches.onchange=scope;
 $('accountForm').onsubmit=e=>{e.preventDefault();const f=e.target,allBranches=f.elements.allBranches.checked;send({action:'account',deputy:f.elements.accountType.value==='deputy',username:f.elements.username.value.trim(),displayName:f.elements.displayName.value.trim(),password:f.elements.password.value,allBranches,scopes:allBranches?[]:[...$('scopes').querySelectorAll('input:checked')].map(c=>loc(c.value)),modules:[...f.querySelectorAll('[name=modules]:checked')].map(c=>c.value),requestProducts:f.elements.requestProducts.checked,approveProducts:f.elements.approveProducts.checked,editPersonnel:f.elements.editPersonnel.checked,editAudits:f.elements.editAudits.checked},()=>{f.reset();accountType();for(const c of $('scopes').querySelectorAll('input'))c.checked=false;scope()})};
 refresh().catch(()=>{});setInterval(()=>{if(!busy&&!document.hidden&&!document.activeElement?.closest('form'))refresh().catch(()=>{})},30000);
+

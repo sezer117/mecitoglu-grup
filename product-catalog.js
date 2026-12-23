@@ -81,7 +81,7 @@ const products = [
   "Yemeklik yağ"
 ];
 
-function normalize(value) {
+export function normalize(value) {
   return value.trim().toLocaleLowerCase('tr-TR').normalize('NFD')
     .replace(/\p{M}/gu, '').replaceAll('ı', 'i').replace(/\s+/g, ' ');
 }
@@ -101,16 +101,59 @@ export function findProducts(value, catalog = initialCatalog) {
 
   const prefixes = [];
   const partial = [];
+  const similar = [];
   for (const product of catalog) {
     const search = normalize(product.name);
     if (search.startsWith(query)) prefixes.push(product);
     else if (query.length > 1 && search.includes(query)) partial.push(product);
+    else if(query.length>=5&&Math.abs(query.length-search.length)<=1&&oneEdit(query,search)) similar.push(product);
   }
-  return prefixes.concat(partial).slice(0, 10);
+  return prefixes.concat(partial,similar).slice(0, 10);
 }
 
 export function splitQuantity(value = '') {
   const match = /^(\S+)\s+(.+)$/.exec(value);
   const unit = match && units.find(entry => normalize(entry) === normalize(match[2]));
   return unit ? [match[1], unit] : [value, value ? '' : 'Adet'];
+}
+
+
+// A shared, conservative matching rule: keep size, flavour, brand and punctuation intact.
+export function learnedCatalog(records) {
+  const names = new Map();
+  for (const record of [...records].sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||'')))) {
+    for (const item of [...(record.learnedProducts||[]),...(record.items||[])]) {
+      if (typeof item.name !== 'string' || !item.name.trim()) continue;
+      const key = normalize(item.name);
+      if (!names.has(key)) names.set(key,{
+        id:'learned-'+encodeURIComponent(key),name:item.name.trim(),
+        category:'Otomatik eklenen',unit:splitQuantity(item.quantity)[1]||'Adet'
+      });
+    }
+  }
+  return [...names.values()];
+}
+export function buildCatalog(records, changes, seed=initialCatalog) {
+  const catalog=new Map(learnedCatalog(records).map(p=>[p.id,p]));
+  for (const p of seed) catalog.set(p.id,p);
+  for (const {product} of [...changes].sort((a,b)=>a.at.localeCompare(b.at)||a.eventId.localeCompare(b.eventId))) catalog.set(product.id,product);
+  // Manual/seed products take priority over automatically learned entries.
+  const byName=new Map();
+  for (const p of [...catalog.values()].sort((a,b)=>Number(a.id.startsWith('learned-')&&a.category==='Otomatik eklenen')-Number(b.id.startsWith('learned-')&&b.category==='Otomatik eklenen'))) {
+    if (!byName.has(normalize(p.name))) byName.set(normalize(p.name),p);
+  }
+  return [...byName.values()].sort((a,b)=>a.name.localeCompare(b.name,'tr'));
+}
+
+export function oneEdit(a,b) {
+  if(Math.abs(a.length-b.length)>1)return false;
+  if(a.length>b.length)[a,b]=[b,a];
+  let edits=0,i=0,j=0;
+  while(i<a.length&&j<b.length){
+    if(a[i]===b[j]){i++;j++;continue}
+    if(++edits>1)return false;
+    if(a.length===b.length)i++;
+    j++;
+  }
+  return edits+(b.length-j)===1;
 }

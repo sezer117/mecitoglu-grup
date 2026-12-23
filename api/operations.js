@@ -1,9 +1,10 @@
-import {initialCatalog,units} from '../product-catalog.js';
+import {buildCatalog,normalize,units} from '../product-catalog.js';
+import {applyShipment,findShipment,locationKey,makeShipment} from '../shipment-tools.js';
 import {actor,hasBranch,manage,publicAccounts,canView,moduleKeys,canTender} from '../lib/accounts.js';
 import {branches} from '../lib/management.js';
 import {listFeedback} from '../lib/db.js';
 import {get,put,list} from '@vercel/blob';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {tenderHandler} from '../lib/tenders.js';
 const root=()=> 'operations/'+(process.env.VERCEL_ENV==='production'?'production':'preview')+'/';
 const opt={access:'private',addRandomSuffix:false,allowOverwrite:false,contentType:'application/json',cacheControlMaxAge:60};
@@ -36,7 +37,7 @@ const match=(a,r)=>hasBranch(a,r.city,r.branch);
 const types=['products','personnel','audits','announcements'];
 const stamps=a=>({id:randomUUID(),created_at:new Date().toISOString(),created_by:a.username});
 const stateNames=['pending','approved','dispatched','received','rejected'];
-async function state(r){
+async function legacyState(r){
   const status=r.status||'pending';
   const stages={
     pending:['received','dispatched','decision'],
@@ -49,12 +50,20 @@ async function state(r){
   }
   return {...r,status};
 }
+const shipmentPath=r=>'shipment-ledgers/'+createHash('sha256').update(locationKey(r)).digest('hex')+'.json';
+async function state(r,ledger){
+  const old=await legacyState(r);
+  return applyShipment(old,ledger===undefined?await read(shipmentPath(r)):ledger);
+}
+async function saveLedger(path,recorded,shipments){
+  const value={shipments};
+  if(recorded)return replace(path,value,recorded.etag);
+  try{return await write(path,value)}
+  catch(error){if(await read(path))throw Error('shipment ledger conflict');throw error}
+}
 async function readCatalog() {
-  const catalog = new Map(initialCatalog.map(product => [product.id, product]));
-  const changes = await all('catalog-events/');
-  changes.sort((a, b) => a.at.localeCompare(b.at) || a.eventId.localeCompare(b.eventId));
-  for (const {product} of changes) catalog.set(product.id, product);
-  return [...catalog.values()].sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  const [records,changes]=await Promise.all([all('products/'),all('catalog-events/')]);
+  return buildCatalog(records,changes);
 }
 export default async function handler(req,res){
 res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
@@ -75,7 +84,7 @@ if(req.method==='POST'&&tenderBody.action==='catalog-save'){
   if(!name||!category||!units.includes(unit))return res.status(400).json({error:'Ürün adı, kategori ve birim zorunludur'});
   const catalog=await readCatalog();
   if(id&&!catalog.some(product=>product.id===id))return res.status(404).json({error:'Katalog ürünü bulunamadı'});
-  if(catalog.some(product=>product.id!==id&&product.name.localeCompare(name,'tr',{sensitivity:'base'})===0))return res.status(409).json({error:'Bu ürün adı zaten katalogda kayıtlı'});
+  if(catalog.some(product=>product.id!==id&&normalize(product.name)===normalize(name)))return res.status(409).json({error:'Bu ürün adı zaten katalogda kayıtlı'});
   const product={id:id||randomUUID(),name,category,unit};
   const eventId=randomUUID();
   await write('catalog-events/'+eventId+'.json',{eventId,at:new Date().toISOString(),product});
@@ -87,19 +96,62 @@ if(req.method==='GET'){const [products,personnel,audits,announcements,feedback]=
 const visible=rs=>rs.filter(r=>match(a,r)).sort((a,b)=>b.created_at.localeCompare(a.created_at));
 const scopedFeedback=visible(feedback);
 const alerts=visible(feedback.filter(r=>r.kind==='complaint'||Number(r.ratings?.overall)<=2)).map(({id,city,branch,created_at,status,kind,ratings})=>({id,city,branch,created_at,status,kind,overall:ratings?.overall??null}));
-const productRows=await Promise.all(visible(products).map(state));const accountRows=owner(a)?await publicAccounts():[];
-return res.json({username:a.username,displayName:a.displayName||null,owner:owner(a),deputy:deputy(a),canReports:reports(a),canDispatch:reports(a),canRequest:canRequest(a),canApprove:canApprove(a),canPersonnel:canPersonnel(a),canAudits:canAudits(a),canTender:canTender(a),modules:moduleKeys.filter(m=>canView(a,m)),today:day(),locations,accounts:accountRows,activity:owner(a)?activity([['Ürün',productRows],['Personel',personnel],['Denetim',audits],['Duyuru',announcements]],accountRows):[],feedbackComments:reports(a)?scopedFeedback.map(({id,city,branch,created_at,kind,status,ratings,message})=>({id,city,branch,created_at,kind,status,ratings,message})):[],feedbackScores:reports(a)?scopedFeedback.filter(r=>r.kind==='survey').map(({city,branch,created_at,ratings})=>({city,branch,created_at,ratings})):[],products:productRows,personnel:visible(personnel),audits:visible(audits).map(withoutPhoto),announcements:announcements.filter(r=>r.global||match(a,r)).sort((a,b)=>b.created_at.localeCompare(a.created_at)),alerts})}
+const scopedProducts=visible(products);
+const uniqueLocations=new Map(scopedProducts.map(r=>[locationKey(r),r]));
+const ledgers=new Map(await Promise.all([...uniqueLocations].map(async ([k,r])=>[k,await read(shipmentPath(r))])));
+const productRows=await Promise.all(scopedProducts.map(r=>state(r,ledgers.get(locationKey(r)))));
+const shipments=[...ledgers.values()].flatMap(l=>l?.shipments||[]).filter(s=>s.sourceIds.length>1);
+const accountRows=owner(a)?await publicAccounts():[];
+return res.json({username:a.username,displayName:a.displayName||null,owner:owner(a),deputy:deputy(a),canReports:reports(a),canDispatch:reports(a),canRequest:canRequest(a),canApprove:canApprove(a),canPersonnel:canPersonnel(a),canAudits:canAudits(a),canTender:canTender(a),modules:moduleKeys.filter(m=>canView(a,m)),today:day(),locations,accounts:accountRows,activity:owner(a)?activity([['Ürün',productRows],['Personel',personnel],['Denetim',audits],['Duyuru',announcements]],accountRows):[],feedbackComments:reports(a)?scopedFeedback.map(({id,city,branch,created_at,kind,status,ratings,message})=>({id,city,branch,created_at,kind,status,ratings,message})):[],feedbackScores:reports(a)?scopedFeedback.filter(r=>r.kind==='survey').map(({city,branch,created_at,ratings})=>({city,branch,created_at,ratings})):[],products:productRows,shipments,personnel:visible(personnel),audits:visible(audits).map(withoutPhoto),announcements:announcements.filter(r=>r.global||match(a,r)).sort((a,b)=>b.created_at.localeCompare(a.created_at)),alerts})}
 if(req.method!=='POST')return res.status(405).json({error:'method'});
 const b=typeof req.body==='string'?JSON.parse(req.body):req.body||{};
 if(b.action==='account-disable'){if(!owner(a))return res.status(403).json({error:'Yetkisiz'});if(typeof b.username!=='string'||!b.username.trim())return res.status(400).json({error:'Kullanıcı adı geçersiz'});return await manage('branch-disable',b,a)?res.json({ok:true}):res.status(404).json({error:'Kullanıcı bulunamadı'})}
 if(b.action==='account-tender-access'){if(!owner(a))return res.status(403).json({error:'Yetkisiz'});return await manage('tender-access',b,a)?res.json({ok:true}):res.status(400).json({error:'Yalnızca tanımlı yönetici yardımcısına yetki verilebilir'})}
 if(b.action==='account'){if(!owner(a))return res.status(403).json({error:'Yetkisiz'});return await manage('operations-account',b,a)?res.json({ok:true}):res.status(400).json({error:'Kullanıcı adı, şifre veya şube seçimi geçersiz'})}
+// The branch ledger is the single optimistic-lock boundary for merges and dispatches.
+if(b.action==='shipment-merge'||b.action==='shipment-transition'){
+  if(!canView(a,'products')||!match(a,b))return res.status(403).json({error:'Şube yetkiniz yok'});
+  const merge=b.action==='shipment-merge';
+  if(merge?!reports(a):b.status==='dispatched'?!reports(a):b.status==='received'?!canRequest(a):true)return res.status(403).json({error:'Sevkiyat işlem yetkiniz yok'});
+  if(typeof b.city!=='string'||typeof b.branch!=='string')return res.status(400).json({error:'Şube geçersiz'});
+  const path=shipmentPath(b),saved=await record(path),ledger=saved?.value||{shipments:[]};
+  const shipments=ledger.shipments;
+  if(merge){
+    if(!Array.isArray(b.ids)||b.ids.length<2||b.ids.length>50||b.ids.some(id=>!uuid(id))||new Set(b.ids).size!==b.ids.length||!Array.isArray(b.aliases)||b.aliases.length>500)return res.status(400).json({error:'Geçersiz talep veya eşleştirme'});
+    const raw=await Promise.all(b.ids.map(id=>read('products/'+id+'.json')));
+    if(raw.some(r=>!r||!match(a,r)||locationKey(r)!==locationKey(b)))return res.status(404).json({error:'Talep bulunamadı'});
+    const rows=await Promise.all(raw.map(r=>state(r,ledger)));
+    if(rows.some(r=>r.status!=='approved'||findShipment(ledger,r.id)))return res.status(409).json({error:'Bazı talepler değişti veya başka bir sevkiyata eklendi. Listeyi yenileyin.'});
+    if(rows.reduce((n,r)=>n+r.items.length,0)>1500)return res.status(400).json({error:'En fazla 1500 ürün satırı birlikte birleştirilebilir.'});
+    let shipment;try{shipment=makeShipment(rows,b.aliases,stamps(a))}catch(e){return res.status(400).json({error:e.message})}
+    await saveLedger(path,saved,[...shipments,shipment]);
+    return res.json({ok:true,shipment});
+  }
+  const shipment=shipments.find(s=>s.id===b.id&&s.sourceIds.length>1);
+  if(!shipment)return res.status(404).json({error:'Birleşik sevkiyat bulunamadı'});
+  if(shipment.status===b.status)return res.json({ok:true});
+  if(!((shipment.status==='approved'&&b.status==='dispatched')||(shipment.status==='dispatched'&&b.status==='received')))return res.status(409).json({error:'Sevkiyat durumu değişti. Listeyi yenileyin.'});
+  await saveLedger(path,saved,shipments.map(s=>s.id===shipment.id?{...s,status:b.status,updated_by:a.username,updated_at:new Date().toISOString()}:s));
+  return res.json({ok:true});
+}
 if(b.action==='transition'){
 if(!uuid(b.id)||!stateNames.includes(b.status))return res.status(400).json({error:'Geçersiz işlem'});
 const r=await read('products/'+b.id+'.json');if(!r||!match(a,r)||!canView(a,'products'))return res.status(404).json({error:'Kayıt bulunamadı'});
-const prev=(await state(r)).status;let stage;
+const shipmentLedgerPath=shipmentPath(r),shipmentRecord=await record(shipmentLedgerPath),ledger=shipmentRecord?.value||{shipments:[]};
+const prev=(await state(r,ledger)).status;
+const shipment=findShipment(ledger,r.id);
+if(shipment?.sourceIds.length>1)return res.status(409).json({error:'Bu talep birleştirilmiş sevkiyata bağlı. Sevkiyat sekmesini kullanın.'});
+if(b.status==='dispatched'&&reports(a)&&prev==='approved'){
+  await saveLedger(shipmentLedgerPath,shipmentRecord,[...ledger.shipments,makeShipment([{...r,status:prev}],[],stamps(a),'dispatched')]);
+  return res.json({ok:true});
+}
+if(b.status==='received'&&canRequest(a)&&prev==='dispatched'&&shipment){
+  await saveLedger(shipmentLedgerPath,shipmentRecord,ledger.shipments.map(s=>s.id===shipment.id?{...s,status:'received',updated_by:a.username,updated_at:new Date().toISOString()}:s));
+  return res.json({ok:true});
+}
+let stage;
 if(['approved','rejected'].includes(b.status)&&canApprove(a)&&prev==='pending')stage='decision';
-if(prev==='approved'&&b.status==='dispatched'&&reports(a))stage='dispatched';
+
 if(prev==='dispatched'&&b.status==='received'&&canRequest(a))stage='received';
 if(!stage){
   const authorized=({approved:canApprove(a),rejected:canApprove(a),dispatched:reports(a),received:canRequest(a)})[b.status];
@@ -123,10 +175,11 @@ if(!global&&!locations.some(x=>x.city===b.city&&x.branch===b.branch))return res.
 if(b.action==='products'?!canRequest(a):b.action==='personnel'?!canPersonnel(a):b.action==='audits'?!canAudits(a):!owner(a))return res.status(403).json({error:'İşlem yetkiniz yok'});
 let data={...stamps(a),city:global?'':b.city,branch:global?'':b.branch};let old=null,path=null;
 if(b.id!==undefined){if(!uuid(b.id)||!['products','personnel','audits'].includes(b.action))return res.status(400).json({error:'Geçersiz kayıt'});path=b.action+'/'+b.id+'.json';old=await record(path);if(!old||!match(a,old.value)||old.value.city!==b.city||old.value.branch!==b.branch||(!owner(a)&&old.value.created_by!==a.username))return res.status(403).json({error:'Kayıt düzenleme yetkiniz yok'});if(b.action==='products'&&(await state(old.value)).status!=='pending')return res.status(409).json({error:'Onaylanmış veya sonuçlanmış talep değiştirilemez'});data={...old.value,updated_by:a.username,updated_at:new Date().toISOString(),history:[...(old.value.history||[]),{by:a.username,at:new Date().toISOString(),status:'güncelleme'}]}}
-if(b.action==='products'){if(!Array.isArray(b.items)||!b.items.length||b.items.length>200)return res.status(400).json({error:'Ürün listesi 1 ile 200 ürün arasında olmalıdır'});const items=b.items.map(x=>({name:str(x?.name,150),quantity:str(x?.quantity,60)}));if(items.some(x=>!x.name||!x.quantity))return res.status(400).json({error:'Ürün ve miktar zorunlu'});data={...data,items,status:'pending'}}
+if(b.action==='products'){if(!Array.isArray(b.items)||!b.items.length||b.items.length>200)return res.status(400).json({error:'Ürün listesi 1 ile 200 ürün arasında olmalıdır'});const items=b.items.map(x=>({name:str(x?.name,150),quantity:str(x?.quantity,60)}));if(items.some(x=>!x.name||!x.quantity))return res.status(400).json({error:'Ürün ve miktar zorunlu'});const learned=new Map([...(old?.value.learnedProducts||[]),...(old?.value.items||[]),...items].map(i=>[normalize(i.name),i]));data={...data,items,learnedProducts:[...learned.values()],status:'pending'}}
 else if(b.action==='personnel'){const name=str(b.name,150);if(!name||!personnelTypes.includes(b.category)||!dateOK(b.start)||!dateOK(b.end)||b.end<b.start)return res.status(400).json({error:'Personel ve tarih bilgilerini kontrol edin'});data={...data,title:name+' — '+b.category,name,category:b.category,start:b.start,end:b.end,note:typeof b.note==='string'?b.note.slice(0,2000):''}}
 else if(b.action==='audits'){if(!auditTypes.includes(b.category)||!['Uygun','Eksiklik var'].includes(b.result)||!dateOK(b.date)||b.date>day())return res.status(400).json({error:'Denetim türü, tarih ve sonuç zorunlu'});const photo=b.photo||old?.value.photo;if(!photoOK(photo))return res.status(400).json({error:'Geçerli bir denetim fotoğrafı zorunlu'});const note=typeof b.note==='string'?b.note.trim().slice(0,2000):'';if(b.result==='Eksiklik var'&&!note)return res.status(400).json({error:'Eksiklik açıklaması zorunlu'});data={...data,title:b.category,category:b.category,date:b.date,result:b.result,note,photo}}
 else{const title=str(b.title,150),note=str(b.note,2000);if(!title||!note)return res.status(400).json({error:'Başlık ve açıklama zorunlu'});data={...data,title,note,global}}
 if(old)await replace(path,data,old.etag);else await write(b.action+'/'+data.id+'.json',data);return res.status(201).json({ok:true});
-}catch(e){console.error('operations request failed',typeof e?.name==='string'?e.name:'Error',Number(e?.statusCode||e?.status)||0,/missing etag/i.test(String(e?.message))?'missing-etag':/precondition|etag mismatch|412/i.test(String(e?.message))?'conflict':/quota|limit|forbidden/i.test(String(e?.message))?'storage-limit':'other');if(/precondition|etag mismatch|412/i.test(String(e.message)))return res.status(409).json({error:'Kayıt değişti, yenileyip tekrar deneyin'});return res.status(503).json({error:'İşlem tamamlanamadı, tekrar deneyin'})}
+}catch(e){console.error('operations request failed',typeof e?.name==='string'?e.name:'Error',Number(e?.statusCode||e?.status)||0,/missing etag/i.test(String(e?.message))?'missing-etag':/precondition|etag mismatch|412/i.test(String(e?.message))?'conflict':/quota|limit|forbidden/i.test(String(e?.message))?'storage-limit':'other');if(/precondition|etag mismatch|412|shipment ledger conflict/i.test(String(e.message)))return res.status(409).json({error:'Kayıt değişti, yenileyip tekrar deneyin'});return res.status(503).json({error:'İşlem tamamlanamadı, tekrar deneyin'})}
 }
+
