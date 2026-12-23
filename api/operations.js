@@ -1,5 +1,5 @@
 import {buildCatalog,normalize,units} from '../product-catalog.js';
-import {applyShipment,findShipment,locationKey,makeShipment} from '../shipment-tools.js';
+import {applyShipment,findShipment,locationKey,makeShipment,mergeSourceRows,combineItems,sameShipmentItems} from '../shipment-tools.js';
 import {actor,hasBranch,manage,publicAccounts,canView,moduleKeys,canTender} from '../lib/accounts.js';
 import {branches} from '../lib/management.js';
 import {listFeedback} from '../lib/db.js';
@@ -62,8 +62,9 @@ async function saveLedger(path,recorded,shipments){
   catch(error){if(await read(path))throw Error('shipment ledger conflict');throw error}
 }
 async function readCatalog() {
-  const [records,changes]=await Promise.all([all('products/'),all('catalog-events/')]);
-  return buildCatalog(records,changes);
+  const [records,changes,ledgers]=await Promise.all([all('products/'),all('catalog-events/'),all('shipment-ledgers/')]);
+  const shipments=ledgers.flatMap(l=>l.shipments||[]).flatMap(s=>[...(s.previousShipments||[]),s]);
+  return buildCatalog([...records,...shipments],changes);
 }
 export default async function handler(req,res){
 res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
@@ -127,8 +128,18 @@ if(b.action==='shipment-merge'||b.action==='shipment-transition'){
     const oldIds=new Set(previous.map(s=>s.id));
     if(new Set(rows.map(r=>r.shipment_id||r.id)).size<2)return res.status(409).json({error:'Bu talepler zaten tek sevkiyat listesinde birleşik.'});
     if(rows.reduce((n,r)=>n+r.items.length,0)>1500)return res.status(400).json({error:'En fazla 1500 ürün satırı birlikte birleştirilebilir.'});
-    let shipment;try{shipment=makeShipment(rows.map(({shipment_id,shipment_count,...r})=>r),b.aliases,stamps(a))}catch(e){return res.status(400).json({error:e.message})}
-    if(previous.length)shipment.previousShipments=previous.flatMap(s=>[...(s.previousShipments||[]),{id:s.id,sourceIds:s.sourceIds,aliases:s.aliases||[],created_by:s.created_by,created_at:s.created_at}]);
+    const effective=mergeSourceRows(rows,previous);
+    if(effective.reduce((n,r)=>n+r.items.length,0)>1500)return res.status(400).json({error:'En fazla 1500 ürün satırı birlikte birleştirilebilir.'});
+    let shipment;
+    try{
+      const draft=combineItems(effective,b.aliases);
+      if((b.editedItems!==undefined||b.expectedDraft!==undefined)&&!sameShipmentItems(draft,b.expectedDraft))return res.status(409).json({error:'Talep miktarları veya birleşik liste değişti. Birleştirme ekranını yeniden açın.'});
+      shipment=makeShipment(rows.map(({shipment_id,shipment_count,...r})=>r),b.aliases,stamps(a),'approved',{prepared:previous,editedItems:b.editedItems});
+    }catch(e){return res.status(400).json({error:e.message})}
+    if(previous.length)shipment.previousShipments=previous.flatMap(s=>[...(s.previousShipments||[]),{
+      id:s.id,sourceIds:s.sourceIds,aliases:s.aliases||[],created_by:s.created_by,created_at:s.created_at,items:s.items,
+      ...(s.requestedItems?{requestedItems:s.requestedItems,edited_by:s.edited_by,edited_at:s.edited_at}:{})
+    }]);
     await saveLedger(path,saved,[...shipments.filter(s=>!oldIds.has(s.id)),shipment]);
     return res.json({ok:true,shipment});
   }

@@ -78,8 +78,39 @@ export function applyShipment(row,ledger) {
   return {...row,status:s.status,updated_by:s.updated_by,updated_at:s.updated_at,
     ...(s.sourceIds.length>1?{shipment_id:s.id,shipment_count:s.sourceIds.length}:{})};
 }
-export function makeShipment(rows,aliases,stamp,status='approved'){
+// Prepared shipments already contain the responsible person's final quantities.
+// Use them once instead of reintroducing their original request lines.
+export function mergeSourceRows(rows,prepared=[]){
+  const groups=new Map();
+  for(const s of prepared)for(const id of s.sourceIds)groups.set(id,s);
+  const seen=new Set(),result=[];
+  for(const r of rows){
+    const s=groups.get(r.id);
+    if(!s){result.push(r);continue}
+    if(!seen.has(s.id)){result.push(s);seen.add(s.id)}
+  }
+  return result;
+}
+export function validateShipmentItems(value){
+  if(!Array.isArray(value)||value.length<1||value.length>1500)throw Error('Sevkiyat listesi 1 ile 1500 ürün satırı arasında olmalıdır.');
+  return value.map(i=>{
+    const name=typeof i?.name==='string'?i.name.trim():'';
+    const amount=typeof i?.quantity==='string'?i.quantity.trim():'';
+    if(!name||name.length>150||!amount||amount.length>60)throw Error('Her satır için geçerli ürün adı ve miktar girin.');
+    const [number]=splitQuantity(amount);
+    if(/^[+-]?\d+(?:[,.]\d+)?$/.test(number)&&Number(number.replace(',','.'))<=0)throw Error('Miktar sıfır veya negatif olamaz. Gönderilmeyecek ürünü listeden kaldırın.');
+    return {name,quantity:amount};
+  });
+}
+export function sameShipmentItems(a,b){
+  return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((i,n)=>i&&b[n]&&i.name===b[n].name&&i.quantity===b[n].quantity);
+}
+export function makeShipment(rows,aliases,stamp,status='approved',options={}){
   if(rows.length<1||new Set(rows.map(r=>r.id)).size!==rows.length||rows.some(r=>locationKey(r)!==locationKey(rows[0])||r.status!=='approved'||r.shipment_id))throw Error('Yalnızca aynı şubedeki sevkiyata çıkmamış onaylı talepler kullanılabilir.');
-  return {...stamp,city:rows[0].city,branch:rows[0].branch,sourceIds:rows.map(r=>r.id),items:combineItems(rows,aliases),aliases,
+  const requestedItems=combineItems(mergeSourceRows(rows,options.prepared||[]),aliases);
+  const items=options.editedItems===undefined?requestedItems:combineItems([{items:validateShipmentItems(options.editedItems)}]);
+  const edited=!sameShipmentItems(requestedItems,items);
+  return {...stamp,city:rows[0].city,branch:rows[0].branch,sourceIds:rows.map(r=>r.id),items,aliases,
+    ...(edited?{requestedItems,edited_by:stamp.created_by,edited_at:stamp.created_at}:{}),
     status,updated_by:stamp.created_by,updated_at:stamp.created_at};
 }

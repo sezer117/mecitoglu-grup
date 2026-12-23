@@ -58,3 +58,16 @@ body.owner-view{color:#24354c;background:#eff4fa;--line:#d9e3f1;--brand:#2855a0;
 @media print{.compact-shipment td,.compact-shipment th{padding:5px!important}.compact-shipment .print-sign{margin-top:20px!important}.merge-dialog{display:none!important}}
 
 .merge-warning{background:#fff6db;border:1px solid #e4c66b;border-radius:8px;padding:10px;color:#73510a}
+.merge-dialog{width:min(860px,calc(100vw - 28px))}
+.merge-editor-title{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.merge-editor-title h3{margin:0}.merge-counter{font-size:14px;color:var(--brand-dark);font-weight:600}
+.merge-editor{border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.merge-edit-head,.merge-edit-row{display:grid;grid-template-columns:minmax(150px,1fr) minmax(80px,112px) minmax(105px,142px) auto;gap:10px;padding:9px 12px;align-items:start}
+.merge-edit-head{background:var(--brand-soft);font-size:14px;font-weight:700;color:var(--brand-dark)}
+.merge-edit-row{border-top:1px solid var(--line)}
+.merge-edit-row input,.merge-edit-row select{margin:0;padding:9px;min-width:0;width:100%;font-size:16px}
+.merge-edit-row button{white-space:nowrap;font-size:14px;padding:9px 12px}
+.merge-original{display:block;font-size:13px;color:#626c72;margin:5px 0 0}
+.merge-name-cell{min-width:0}.merge-editor-actions{justify-content:space-between!important}
+.merge-original-details{margin-top:10px}.merge-original-details summary{font-weight:600;cursor:pointer}
+@media(max-width:600px){.merge-dialog{padding:14px}.merge-edit-head{display:none}.merge-edit-row{grid-template-columns:1fr 1fr;gap:7px;padding:12px}.merge-name-cell{grid-column:1/-1}.merge-edit-row .remove-merge-row{grid-column:1/-1;justify-self:end}.merge-editor-actions button{flex:1}}

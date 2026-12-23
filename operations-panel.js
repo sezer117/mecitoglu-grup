@@ -1,5 +1,5 @@
 import {findProducts,initialCatalog,splitQuantity,units} from './product-catalog.js?v=4';
-import {combineItems,eligibleGroups,collapseMergedRows,locationKey,similarPairs} from './shipment-tools.js?v=2';
+import {combineItems,eligibleGroups,collapseMergedRows,locationKey,similarPairs,mergeSourceRows,validateShipmentItems,sameShipmentItems} from './shipment-tools.js?v=3';
 import {showTenderCenter,showTenderReminders,showDocumentArchive} from './tenders-panel.js?v=20261211-tender-status';
 const $=id=>document.getElementById(id);
 let data=null,busy=false,active='home',productView=null,edits={product:null,personnel:null,audits:null};
@@ -71,20 +71,27 @@ function askMerge(rows){
   const chosen=el('div',undefined,'merge-sources');
   for(const r of rows) chosen.append(el('p',date(r.created_at)+' · '+r.created_by+' · '+r.items.length+' satır · '+(statuses[r.status]||r.status),'muted'));
   dialog.append(chosen);
-  const pairs=similarPairs(rows),selected=new Map();
-  const previousAliases=(data.shipments||[]).filter(s=>rows.some(r=>r.shipment_id===s.id)).flatMap(s=>s.aliases||[]);
+  const prepared=(data.shipments||[]).filter(s=>rows.some(r=>r.shipment_id===s.id));
+  const sources=mergeSourceRows(rows,prepared);
+  if(prepared.length)dialog.append(el('p','Hazırlanmış listelerdeki önceki düzenlemeler korunarak yeni talepler eklenir.','muted'));
+  const pairs=similarPairs(sources),selected=new Map();
+  const aliases=()=>[...selected.values()].map(({from,to})=>({from,to}));
+  let baseline=[],draft=[],aliasError='';
   const review=el('div',undefined,'merge-review');
   if(pairs.length){
-    review.append(el('h3','Benzer ürünleri kontrol edin'),el('p','Yalnızca gerçekten aynı olan ürünleri işaretleyin. Marka, boyut veya çeşit farklıysa ayrı bırakın.','muted'));
+    review.append(el('h3','Benzer ürünleri kontrol edin'),el('p','Aynı ürünü işaretle. Marka, boyut veya çeşit farklıysa ayrı bırak.','muted'));
     for(const pair of pairs.slice(0,50)){
       const label=el('label'),check=el('input');check.type='checkbox';
+      check.dataset.from=pair.from;
       check.onchange=()=>{
+        if(isDirty()&&!confirm('Benzer ürün seçimini değiştirmek mevcut satır düzenlemelerini sıfırlayacak. Devam edilsin mi?')){
+          check.checked=selected.get(pair.from)?.check===check;return;
+        }
         if(check.checked)selected.set(pair.from,{from:pair.from,to:pair.to,check});
         else if(selected.get(pair.from)?.check===check)selected.delete(pair.from);
         for(const c of review.querySelectorAll('input'))if(c!==check&&selected.get(c.dataset.from)?.check!==c&&c.dataset.from===pair.from)c.checked=false;
-        update();
-      };check.dataset.from=pair.from;
-      if(previousAliases.some(a=>a.from===pair.from&&a.to===pair.to)&&!selected.has(pair.from)){check.checked=true;selected.set(pair.from,{from:pair.from,to:pair.to,check})}
+        resetDraft();
+      };
       label.append(check,document.createTextNode(' '+pair.fromName+' = '+pair.toName));review.append(label);
     }
     dialog.append(review);
@@ -92,36 +99,102 @@ function askMerge(rows){
   const preview=el('div',undefined,'merge-preview'),feedback=el('p',undefined,'muted');
   feedback.setAttribute('role','status');
   const bar=el('div',undefined,'toolbar');
-  const cancel=button('Ayrı bırak',()=>dialog.close(),'secondary');
-  const approve=button(pending.length?'Bekleyenleri onayla ve birleştir':'Onayla ve birleştir',async()=>{
-    if(busy)return;busy=true;approve.disabled=cancel.disabled=true;feedback.textContent='Kaydediliyor…';
-    let approvedCount=0;
+  const cancel=button('Vazgeç',()=>{
+    if(!isDirty()||confirm('Kaydedilmemiş düzenlemeler silinsin mi?'))dialog.close();
+  },'secondary');
+  const approve=button(pending.length?'Bekleyenleri onayla ve birleştir':'Düzenlenen listeyi kaydet ve birleştir',async()=>{
+    if(busy||aliasError)return;
+    let editedItems;
+    try{editedItems=validateShipmentItems(draftItems())}catch(e){feedback.textContent=e.message;return}
+    const changed=isDirty();
+    const expectedDraft=baseline.map(i=>({...i}));
+    const chosenAliases=aliases();
+    busy=true;
+    dialog.querySelectorAll('button,input,select').forEach(c=>c.disabled=true);
+    feedback.textContent='Kaydediliyor…';
+    let approvedCount=0,saved=false;
     try{
       for(const r of pending){
         await api({action:'transition',id:r.id,status:'approved'});approvedCount++;
       }
-      await api({action:'shipment-merge' ,...loc(key(rows[0])),ids:rows.map(r=>r.id),aliases:aliases()});
-      dialog.close();await refresh();setProductView('shipping');say('Talepler tek sevkiyat listesinde birleştirildi.');
-    }catch(e){feedback.textContent=(approvedCount?approvedCount+' bekleyen talep onaylandı; birleştirme tamamlanmadı. ':'')+e.message;try{await refresh()}catch{}}
-    finally{busy=false;cancel.disabled=false;update(false)}
+      await api({action:'shipment-merge',...loc(key(rows[0])),ids:rows.map(r=>r.id),aliases:chosenAliases,expectedDraft,...(changed?{editedItems}:{})});
+      saved=true;
+      dialog.close();
+      await refresh();setProductView('shipping');say('Son liste kaydedildi ve talepler birleştirildi.');
+      Promise.resolve(catalogLoad).then(()=>loadCatalog(true));
+    }catch(e){
+      if(saved)say('Liste kaydedildi; ancak ekran yenilenemedi. Sayfayı yeniden yükleyin.');
+      else{feedback.textContent=(approvedCount?approvedCount+' bekleyen talep onaylandı; birleştirme tamamlanmadı. ':'')+e.message;try{await refresh()}catch{}}
+    }finally{
+      busy=false;
+      if(dialog.open){dialog.querySelectorAll('button,input,select').forEach(c=>c.disabled=false);updateStatus(false)}
+    }
   });
-  const aliases=()=>[...selected.values()].map(({from,to})=>({from,to}));
-  function update(clear=true){
-    preview.replaceChildren();
-    if(clear)feedback.textContent='';
+  const titleRow=el('div',undefined,'merge-editor-title');
+  const editorHeading=el('h3','Sevkiyat listesini düzenle');
+  const counter=el('span',undefined,'merge-counter');
+  titleRow.append(editorHeading,counter);
+  const editor=el('div',undefined,'merge-editor');
+  const actions=el('div',undefined,'toolbar merge-editor-actions');
+  const add=button('+ Ürün ekle',()=>{
+    if(draft.length>=1500){feedback.textContent='En fazla 1500 satır eklenebilir.';return}
+    draft.push({name:'',amount:'',unit:'Adet',original:''});renderEditor();
+    editor.querySelectorAll('.merge-name')[draft.length-1]?.focus();
+  },'secondary');
+  const restore=button('İlk toplama dön',()=>{
+    if(!isDirty()||confirm('Elle yaptığınız değişiklikler sıfırlansın mı?'))resetDraft();
+  },'secondary');
+  actions.append(add,restore);
+  const datalist=el('datalist');datalist.id='merge-catalog-options';
+  const refreshOptions=()=>{datalist.replaceChildren(...catalog.slice(0,2000).map(p=>{const o=el('option');o.value=p.name;return o}))};
+  refreshOptions();loadCatalog().then(refreshOptions);
+  preview.append(titleRow,el('p','Ürün adını, miktarını ve birimini değiştir; gerekirse satır ekle veya kaldır. Orijinal taleplere dokunulmaz.','muted'),editor,actions,datalist);
+  function draftItems(){return draft.map(i=>({name:i.name.trim(),quantity:i.amount.trim()?[i.amount.trim(),i.unit].filter(Boolean).join(' '):''}))}
+  function isDirty(){return !sameShipmentItems(baseline,draftItems())}
+  function updateStatus(clear=true){
+    counter.textContent=baseline.length+' ilk satır · '+draft.length+' son satır';
+    restore.disabled=busy||!isDirty();add.disabled=busy||draft.length>=1500||!!aliasError;
     try{
-      const items=combineItems(rows,aliases());
-      preview.append(el('h3','Tek sevkiyat listesi · '+items.length+' satır'));
-      const table=el('table'),head=el('thead'),header=el('tr');header.append(el('th','Ürün'),el('th','Toplam miktar'));head.append(header);table.append(head);
-      const body=el('tbody');
-      for(const i of items){const tr=el('tr');tr.append(el('td',i.name),el('td',i.quantity));body.append(tr)}
-      table.append(body);preview.append(table);approve.disabled=busy;
-    }catch(e){feedback.textContent=e.message;approve.disabled=true}
+      if(aliasError)throw Error(aliasError);
+      validateShipmentItems(draftItems());
+      approve.disabled=busy;
+      if(clear)feedback.textContent=isDirty()?'Düzenlemeler henüz kaydedilmedi.':'Liste kayda hazır.';
+    }catch(e){approve.disabled=true;if(clear)feedback.textContent=e.message}
+  }
+  function renderEditor(){
+    editor.replaceChildren();
+    const headers=el('div',undefined,'merge-edit-head');
+    for(const t of ['Ürün adı','Miktar','Birim',''])headers.append(el('span',t));
+    editor.append(headers);
+    for(const [index,i] of draft.entries()){
+      const row=el('div',undefined,'merge-edit-row');
+      const name=el('input');name.className='merge-name';name.value=i.name;name.maxLength=150;name.placeholder='Ürün adı';name.setAttribute('aria-label','Ürün adı '+(index+1));name.setAttribute('list',datalist.id);name.autocomplete='off';
+      const amount=el('input');amount.value=i.amount;amount.maxLength=60;amount.inputMode='decimal';amount.placeholder='Miktar';amount.setAttribute('aria-label','Miktar '+(index+1));
+      const unit=el('select');unit.setAttribute('aria-label','Birim '+(index+1));unit.replaceChildren(...units.map(u=>new Option(u,u)),new Option('Özel / birimsiz',''));unit.value=i.unit;
+      const detail=el('small',i.original?'İlk miktar: '+i.original:'Yeni satır','merge-original');
+      const nameCell=el('div',undefined,'merge-name-cell');nameCell.append(name,detail);
+      name.oninput=()=>{i.name=name.value;updateStatus()};
+      amount.oninput=()=>{i.amount=amount.value;updateStatus()};
+      unit.onchange=()=>{i.unit=unit.value;updateStatus()};
+      const remove=button('Kaldır',()=>{draft.splice(index,1);renderEditor()},'secondary remove-merge-row');remove.setAttribute('aria-label',(i.name||'Ürün '+(index+1))+' satırını kaldır');
+      row.append(nameCell,amount,unit,remove);editor.append(row);
+    }
+    if(!draft.length)editor.append(el('p','Liste boş. Devam etmek için ürün ekleyin.','muted'));
+    updateStatus();
+  }
+  function resetDraft(){
+    try{
+      aliasError='';
+      baseline=combineItems(sources,aliases());
+      draft=baseline.map(i=>{const [amount,unit]=splitQuantity(i.quantity);return {name:i.name,amount,unit,original:i.quantity}});
+      renderEditor();
+    }catch(e){aliasError=e.message;baseline=[];draft=[];renderEditor()}
   }
   bar.append(cancel,approve);dialog.append(preview,feedback,bar);document.body.append(dialog);
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
-  dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
-  update();dialog.showModal();
+  dialog.addEventListener('cancel',e=>{if(busy||(isDirty()&&!confirm('Kaydedilmemiş düzenlemeler silinsin mi?')))e.preventDefault()});
+  resetDraft();dialog.showModal();
+
 }
 function dispatchPrompt(r){
   const group=mergeCandidates(true).find(rows=>rows.some(row=>row.id===r.id||row.shipment_id===r.id));
@@ -173,7 +246,15 @@ function renderProductLists(){
 function productRow(a,r,showStatus=true){
   if(showStatus)a.append(el('span',statuses[r.status]||r.status,'status '+r.status));
   metadata(a,r);
-  if(r.combined)a.append(el('p',r.sourceIds.length+' talep birleştirildi · Orijinal talepler geçmişte saklanır.','muted'));
+  if(r.combined){
+    a.append(el('p',r.sourceIds.length+' talep birleştirildi · Orijinal talepler geçmişte saklanır.','muted'));
+    if(r.requestedItems){
+      a.append(el('p','Liste birleştirilirken '+r.edited_by+' tarafından düzenlendi.','status approved'));
+      const original=el('details',undefined,'merge-original-details'),summary=el('summary','Düzenleme öncesi toplamları göster'),lines=el('ul');
+      for(const i of r.requestedItems)lines.append(el('li',i.name+' — '+i.quantity));
+      original.append(summary,lines);a.append(original);
+    }else if((r.previousShipments||[]).some(s=>s.requestedItems))a.append(el('p','Önceki sevkiyat düzenlemeleri korundu.','muted'));
+  }
   if(r.shipment_id)a.append(el('p','Birleşik sevkiyata bağlı ('+r.shipment_count+' talep).','muted'));
   const items=el('ul');
   for(const item of r.items)items.append(el('li',item.name+' — '+item.quantity));
