@@ -56,3 +56,5 @@ body.owner-view{color:#24354c;background:#eff4fa;--line:#d9e3f1;--brand:#2855a0;
 .merge-preview{margin-top:16px}.merge-preview table{width:100%;border-collapse:collapse}.merge-preview th,.merge-preview td{text-align:left;padding:9px;border-bottom:1px solid var(--line)}.merge-preview th{background:var(--brand-soft);color:var(--brand-dark)}
 .merge-dialog .toolbar{justify-content:flex-end}
 @media print{.compact-shipment td,.compact-shipment th{padding:5px!important}.compact-shipment .print-sign{margin-top:20px!important}.merge-dialog{display:none!important}}
+
+.merge-warning{background:#fff6db;border:1px solid #e4c66b;border-radius:8px;padding:10px;color:#73510a}

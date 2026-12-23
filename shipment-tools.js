@@ -1,4 +1,4 @@
-import {normalize,splitQuantity,oneEdit} from './product-catalog.js';
+import {normalize,splitQuantity,oneEdit,units} from './product-catalog.js';
 
 export const locationKey = row => JSON.stringify([row.city,row.branch]);
 
@@ -18,15 +18,19 @@ export function similarPairs(rows) {
 }
 
 function quantity(value) {
-  const [amount,unit]=splitQuantity(value);
-  if(!unit||!/^\d{1,15}(?:[,.]\d{1,6})?$/.test(amount))return null;
+  let [amount,unit]=splitQuantity(value);
+  if(!unit){
+    const compact=/^(\d{1,15}(?:[,.]\d{1,6})?)\s*([^\d\s]+)$/.exec(String(value).trim());
+    if(compact){const found=units.find(u=>normalize(u)===normalize(compact[2]));if(found){amount=compact[1];unit=found}}
+  }
+  if(!/^\d{1,15}(?:[,.]\d{1,6})?$/.test(amount))return null;
   const [whole,frac='']=amount.replace(',','.').split('.');
   const scaled=BigInt(whole)*1000000n+BigInt(frac.padEnd(6,'0'));
   return scaled>0n?{scaled,unit}:null;
 }
 function showQuantity(quantity,unit) {
   const whole=quantity/1000000n,frac=(quantity%1000000n).toString().padStart(6,'0').replace(/0+$/,'');
-  return whole+(frac?','+frac:'')+' '+unit;
+  return whole+(frac?','+frac:'')+(unit?' '+unit:'');
 }
 export function combineItems(rows,aliases=[]) {
   const allowed=new Set(similarPairs(rows).map(p=>JSON.stringify([p.from,p.to])));
@@ -51,15 +55,21 @@ export function combineItems(rows,aliases=[]) {
     .sort((a,b)=>a.name.localeCompare(b.name,'tr'));
 }
 
-export function eligibleGroups(rows) {
+export function eligibleGroups(rows,{includePending=false,includePrepared=false}={}) {
   const groups=new Map();
   for(const row of rows) {
-    if(row.status!=='approved'||row.shipment_id)continue;
+    if((row.status!=='approved'&&!(includePending&&row.status==='pending'))||(!includePrepared&&row.shipment_id))continue;
     const key=locationKey(row);
     if(!groups.has(key))groups.set(key,[]);
     groups.get(key).push(row);
   }
-  return [...groups.values()].filter(r=>r.length>1);
+  return [...groups.values()].filter(r=>new Set(r.map(row=>row.shipment_id||row.id)).size>1);
+}
+export function collapseMergedRows(rows,shipments) {
+  const visible=new Set(rows.map(r=>r.id));
+  const groups=(shipments||[]).filter(s=>s.sourceIds.length>1&&s.sourceIds.every(id=>visible.has(id)));
+  const included=new Set(groups.flatMap(s=>s.sourceIds));
+  return [...rows.filter(r=>!included.has(r.id)),...groups.map(s=>({...s,combined:true}))];
 }
 export function findShipment(ledger,id){return (ledger?.shipments||[]).find(s=>s.sourceIds.includes(id))}
 export function applyShipment(row,ledger) {

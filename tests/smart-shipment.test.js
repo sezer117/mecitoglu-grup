@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildCatalog,findProducts} from '../product-catalog.js';
-import {combineItems,similarPairs,eligibleGroups,makeShipment,applyShipment,findShipment} from '../shipment-tools.js';
+import {combineItems,similarPairs,eligibleGroups,makeShipment,applyShipment,findShipment,collapseMergedRows} from '../shipment-tools.js';
 
 const row=(id,items,branch='Kemalpaşa',status='approved')=>({id,city:'İzmir',branch,status,items,created_at:'2026-12-23T12:00:00Z',created_by:'test'});
 const item=(name,quantity)=>({name,quantity});
@@ -61,4 +61,17 @@ test('a combined shipment stays linked to originals through delivery',()=>{
   assert.equal(applyShipment(rows[0],ledger).status,'dispatched');
   shipment.status='received';
   assert.equal(applyShipment(rows[2],ledger).status,'received');
+});
+
+test('old requests without units sum without changing their units',()=>{
+  assert.deepEqual(combineItems([row('a',[item('Su','2'),item('Su','1koli')]),row('b',[item('Su','3'),item('Su','2 Koli')])]),[item('Su','5'),item('Su','3 Koli')]);
+});
+test('pending requests can be suggested to an approving manager, and prepared group can accept new request',()=>{
+  const ledger={shipments:[makeShipment(rows.slice(0,2),[],stamp)]};
+  const combined=rows.slice(0,2).map(r=>applyShipment(r,ledger));
+  assert.equal(eligibleGroups(combined,{includePrepared:true}).length,0);
+  assert.equal(eligibleGroups([...combined,rows[2]],{includePrepared:true}).length,1);
+  assert.equal(eligibleGroups([...combined,{...rows[2],status:'pending'}],{includePrepared:true,includePending:true}).length,1);
+  assert.equal(collapseMergedRows(combined,ledger.shipments).length,1);
+  assert.equal(collapseMergedRows([combined[0]],ledger.shipments).length,1);
 });

@@ -121,10 +121,15 @@ if(b.action==='shipment-merge'||b.action==='shipment-transition'){
     const raw=await Promise.all(b.ids.map(id=>read('products/'+id+'.json')));
     if(raw.some(r=>!r||!match(a,r)||locationKey(r)!==locationKey(b)))return res.status(404).json({error:'Talep bulunamadı'});
     const rows=await Promise.all(raw.map(r=>state(r,ledger)));
-    if(rows.some(r=>r.status!=='approved'||findShipment(ledger,r.id)))return res.status(409).json({error:'Bazı talepler değişti veya başka bir sevkiyata eklendi. Listeyi yenileyin.'});
+    if(rows.some(r=>r.status!=='approved'))return res.status(409).json({error:'Bazı talepler henüz onaylı değil veya sevkiyata çıktı. Listeyi yenileyin.'});
+    const previous=[...new Map(rows.map(r=>findShipment(ledger,r.id)).filter(Boolean).map(s=>[s.id,s])).values()];
+    if(previous.some(s=>s.status!=='approved'||s.sourceIds.some(id=>!b.ids.includes(id))))return res.status(409).json({error:'Hazırlanan birleşik listenin tamamını seçmeniz gerekiyor.'});
+    const oldIds=new Set(previous.map(s=>s.id));
+    if(new Set(rows.map(r=>r.shipment_id||r.id)).size<2)return res.status(409).json({error:'Bu talepler zaten tek sevkiyat listesinde birleşik.'});
     if(rows.reduce((n,r)=>n+r.items.length,0)>1500)return res.status(400).json({error:'En fazla 1500 ürün satırı birlikte birleştirilebilir.'});
-    let shipment;try{shipment=makeShipment(rows,b.aliases,stamps(a))}catch(e){return res.status(400).json({error:e.message})}
-    await saveLedger(path,saved,[...shipments,shipment]);
+    let shipment;try{shipment=makeShipment(rows.map(({shipment_id,shipment_count,...r})=>r),b.aliases,stamps(a))}catch(e){return res.status(400).json({error:e.message})}
+    if(previous.length)shipment.previousShipments=previous.flatMap(s=>[...(s.previousShipments||[]),{id:s.id,sourceIds:s.sourceIds,aliases:s.aliases||[],created_by:s.created_by,created_at:s.created_at}]);
+    await saveLedger(path,saved,[...shipments.filter(s=>!oldIds.has(s.id)),shipment]);
     return res.json({ok:true,shipment});
   }
   const shipment=shipments.find(s=>s.id===b.id&&s.sourceIds.length>1);

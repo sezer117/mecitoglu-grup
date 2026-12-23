@@ -67,3 +67,19 @@ test('simultaneous overlap cannot save duplicate shipments',async()=>{
   assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
   assert.equal((await call(manager)).json.shipments.length,1);
 });
+
+test('new request can join an already prepared group, but only with every old source',async()=>{
+  records.clear();
+  for(let i=0;i<3;i++)await call(manager,req([{name:'Test Su',quantity:'1 Koli'}]));
+  const rows=(await call(manager)).json.products;
+  for(const r of rows)await call(manager,{action:'transition',id:r.id,status:'approved'});
+  const ids=rows.map(r=>r.id);
+  assert.equal((await call(manager,{action:'shipment-merge',...place,ids:ids.slice(0,2),aliases:[]})).status,200);
+  assert.equal((await call(manager,{action:'shipment-merge',...place,ids:ids.slice(1,3),aliases:[]})).status,409);
+  const merged=await call(manager,{action:'shipment-merge',...place,ids,aliases:[]});
+  assert.equal(merged.status,200);
+  assert.equal(merged.json.shipment.items[0].quantity,'3 Koli');
+  assert.equal(merged.json.shipment.previousShipments.length,1);
+  assert.equal((await call(manager)).json.shipments.length,1);
+  assert.equal((await call(manager)).json.products.filter(r=>r.shipment_id===merged.json.shipment.id).length,3);
+});

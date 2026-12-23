@@ -1,5 +1,5 @@
-import {findProducts,initialCatalog,splitQuantity,units} from './product-catalog.js?v=3';
-import {combineItems,eligibleGroups,locationKey,similarPairs} from './shipment-tools.js?v=1';
+import {findProducts,initialCatalog,splitQuantity,units} from './product-catalog.js?v=4';
+import {combineItems,eligibleGroups,collapseMergedRows,locationKey,similarPairs} from './shipment-tools.js?v=2';
 import {showTenderCenter,showTenderReminders,showDocumentArchive} from './tenders-panel.js?v=20261211-tender-status';
 const $=id=>document.getElementById(id);
 let data=null,busy=false,active='home',productView=null,edits={product:null,personnel:null,audits:null};
@@ -57,17 +57,22 @@ const shippingRows=()=>productFilter([
   ...data.products.filter(r=>['approved','dispatched','received'].includes(r.status)&&!r.shipment_id),
   ...(data.shipments||[]).map(s=>({...s,combined:true}))
 ]).sort((a,b)=>Number(b.status==='approved')-Number(a.status==='approved')||b.created_at.localeCompare(a.created_at));
-const mergeCandidates=()=>eligibleGroups(productFilter(data.products));
+const mergeCandidates=(includePending=false)=>eligibleGroups(productFilter(data.products),{includePending:includePending&&data.canApprove,includePrepared:true});
 function askMerge(rows){
+  if(document.querySelector('.merge-dialog[open]'))return;
+  const pending=rows.filter(r=>r.status==='pending');
+  if(pending.length&&!data.canApprove)return say('Onay bekleyen talepleri birleştirmek için önce ürün onayı gerekli.');
   if(rows.length>50||rows.reduce((n,r)=>n+r.items.length,0)>1500){say('Bu şubede çok fazla talep var. Birleştirme için en fazla 50 talep ve 1500 ürün satırı seçilebilir.');return}
   const dialog=el('dialog',undefined,'merge-dialog');
   const title=el('h2',rows[0].branch+' · Sevkiyat birleştirme');
   dialog.setAttribute('aria-label',title.textContent);
-  dialog.append(title,el('p',rows.length+' onaylı talep bulundu. Birleştirirseniz eski talepler saklanır ve tek sevkiyat formu hazırlanır.'));
+  dialog.append(title,el('p',rows.length+' talep bulundu. Eski talepler saklanır ve tek sevkiyat formu hazırlanır.'));
+  if(pending.length)dialog.append(el('p',pending.length+' talep onay bekliyor. Aşağıdaki işlemi onaylarsanız bunlar da onaylanacak; sevkiyata çıkmış sayılmayacak.','merge-warning'));
   const chosen=el('div',undefined,'merge-sources');
-  for(const r of rows) chosen.append(el('p',date(r.created_at)+' · '+r.created_by+' · '+r.items.length+' satır','muted'));
+  for(const r of rows) chosen.append(el('p',date(r.created_at)+' · '+r.created_by+' · '+r.items.length+' satır · '+(statuses[r.status]||r.status),'muted'));
   dialog.append(chosen);
   const pairs=similarPairs(rows),selected=new Map();
+  const previousAliases=(data.shipments||[]).filter(s=>rows.some(r=>r.shipment_id===s.id)).flatMap(s=>s.aliases||[]);
   const review=el('div',undefined,'merge-review');
   if(pairs.length){
     review.append(el('h3','Benzer ürünleri kontrol edin'),el('p','Yalnızca gerçekten aynı olan ürünleri işaretleyin. Marka, boyut veya çeşit farklıysa ayrı bırakın.','muted'));
@@ -79,6 +84,7 @@ function askMerge(rows){
         for(const c of review.querySelectorAll('input'))if(c!==check&&selected.get(c.dataset.from)?.check!==c&&c.dataset.from===pair.from)c.checked=false;
         update();
       };check.dataset.from=pair.from;
+      if(previousAliases.some(a=>a.from===pair.from&&a.to===pair.to)&&!selected.has(pair.from)){check.checked=true;selected.set(pair.from,{from:pair.from,to:pair.to,check})}
       label.append(check,document.createTextNode(' '+pair.fromName+' = '+pair.toName));review.append(label);
     }
     dialog.append(review);
@@ -87,12 +93,16 @@ function askMerge(rows){
   feedback.setAttribute('role','status');
   const bar=el('div',undefined,'toolbar');
   const cancel=button('Ayrı bırak',()=>dialog.close(),'secondary');
-  const approve=button('Onayla ve birleştir',async()=>{
+  const approve=button(pending.length?'Bekleyenleri onayla ve birleştir':'Onayla ve birleştir',async()=>{
     if(busy)return;busy=true;approve.disabled=cancel.disabled=true;feedback.textContent='Kaydediliyor…';
+    let approvedCount=0;
     try{
-      await api({action:'shipment-merge',...loc(key(rows[0])),ids:rows.map(r=>r.id),aliases:aliases()});
+      for(const r of pending){
+        await api({action:'transition',id:r.id,status:'approved'});approvedCount++;
+      }
+      await api({action:'shipment-merge' ,...loc(key(rows[0])),ids:rows.map(r=>r.id),aliases:aliases()});
       dialog.close();await refresh();setProductView('shipping');say('Talepler tek sevkiyat listesinde birleştirildi.');
-    }catch(e){feedback.textContent=e.message}
+    }catch(e){feedback.textContent=(approvedCount?approvedCount+' bekleyen talep onaylandı; birleştirme tamamlanmadı. ':'')+e.message;try{await refresh()}catch{}}
     finally{busy=false;cancel.disabled=false;update(false)}
   });
   const aliases=()=>[...selected.values()].map(({from,to})=>({from,to}));
@@ -114,16 +124,20 @@ function askMerge(rows){
   update();dialog.showModal();
 }
 function dispatchPrompt(r){
-  const group=mergeCandidates().find(rows=>rows.some(row=>row.id===r.id));
-  if(group&&confirm(r.branch+' için '+group.length+' onaylı liste var. Birleştirme önizlemesini açalım mı?')){askMerge(group);return false}
+  const group=mergeCandidates(true).find(rows=>rows.some(row=>row.id===r.id||row.shipment_id===r.id));
+  if(group&&confirm(r.branch+' için '+group.length+' aynı şubeye ait açık talep var. Birleştirme önizlemesini açalım mı?')){askMerge(group);return false}
   return true;
 }
 $('printProducts').onclick=()=>{
   if(productView==='shipping'){
-    const candidates=mergeCandidates();
+    const candidates=mergeCandidates(true);
     if(data.canDispatch&&candidates.length&&confirm(candidates.length+' şubede birleştirilebilecek talepler var. Önce birleştirmeyi incelemek ister misiniz?'))return askMerge(candidates[0]);
     printList(shippingRows(),'Sevkiyat ve teslimat listesi');
-  }else printList(requestRows(),'Ürün talep listesi');
+  }else {
+    const candidates=mergeCandidates(true);
+    if(data.canDispatch&&candidates.length&&confirm(candidates.length+' şubede birleştirilebilecek talepler var. Önce birleştirmeyi incelemek ister misiniz?'))return askMerge(candidates[0]);
+    printList(collapseMergedRows(requestRows(),data.shipments),'Ürün talep listesi');
+  }
 };
 $('productLocation').onchange=()=>{if(data)renderProductLists()};
 $('productScope').onchange=()=>{if(data)renderProductLists()};
@@ -140,12 +154,19 @@ function renderProductLists(){
     productRow(details,request,false);
     article.append(details);
   });
-  const suggestions=$('mergeSuggestions');suggestions.replaceChildren();
-  if(data.canDispatch)for(const rows of mergeCandidates()){
-    const box=el('article',undefined,'merge-suggestion');
-    box.append(el('h3',rows[0].city+' / '+rows[0].branch),el('p',rows.length+' onaylı liste birleştirilebilir. Tek sevkiyat formu hazırlayın.'));
-    box.append(button('Birleştirmeyi incele',()=>askMerge(rows)));
-    suggestions.append(box);
+  for(const target of ['mergeSuggestions','requestMergeSuggestions']){
+    const suggestions=$(target);if(!suggestions)continue;suggestions.replaceChildren();
+    if(data.canDispatch){
+      const groups=mergeCandidates(true);
+      for(const rows of groups){
+        const box=el('article',undefined,'merge-suggestion');
+        const pending=rows.filter(r=>r.status==='pending').length;
+        box.append(el('h3',rows[0].city+' / '+rows[0].branch),el('p',rows.length+' açık talep'+(pending?' · '+pending+' onay bekliyor':'')+'. Tek sevkiyat formu hazırlayın.'));
+        box.append(button(pending?'İncele, onayla ve birleştir':'Birleştirmeyi incele',()=>askMerge(rows)));
+        suggestions.append(box);
+      }
+      if(!groups.length&&target==='mergeSuggestions')suggestions.append(el('p','Birleştirilebilecek en az iki açık talep bulunamadı. Sevkiyata çıkmış veya teslim edilmiş listeler dahil edilmez.','muted'));
+    }
   }
   list('shipping',shippingRows(),(article,r)=>productRow(article,r));
 }
@@ -163,7 +184,7 @@ function productRow(a,r,showStatus=true){
   feedback.setAttribute('role','status');
   const transition=(status,label,message,cls)=>bar.append(button(label,async()=>{
     if(busy)return;
-    if(status==='dispatched'&&!r.combined&&!dispatchPrompt(r))return;
+    if(status==='dispatched'&&!dispatchPrompt(r))return;
     if(!confirm(r.city+' / '+r.branch+' — '+message))return;
     const controls=[...bar.querySelectorAll('button')];
     controls.forEach(control=>{control.disabled=true});
@@ -181,7 +202,7 @@ function productRow(a,r,showStatus=true){
   if(!r.shipment_id&&r.status==='dispatched'&&data.canRequest)transition('received','Teslim alındı','Teslimat tamamlandı olarak kaydedilsin mi?');
   if(r.shipment_id)bar.append(button('Birleşik sevkiyatı aç',()=>setProductView('shipping'),'secondary'));
   else bar.append(button('Yazdır / PDF',()=>{
-    if(r.status==='approved'&&!r.combined&&data.canDispatch&&!dispatchPrompt(r))return;
+    if(r.status==='approved'&&data.canDispatch&&!dispatchPrompt(r))return;
     printList([r],r.combined?'Birleşik sevkiyat formu':'Ürün talep ve sevkiyat formu');
   },'secondary'));
   a.append(bar,feedback);
@@ -200,7 +221,7 @@ function branchReport(){
 if(!data.canReports)return;const selected=$('reportLocation').value,period=$('reportPeriod').value;const since=period==='all'?null:Date.now()-Number(period)*86400000;
 const inPeriod=r=>since===null||Date.parse(r.created_at)>=since||Date.parse(r.updated_at)>=since;
 const filter=rs=>rs.filter(r=>(selected==='all'||key(r)===selected)&&inPeriod(r));
-const p=filter(data.products);$('printReportProducts').onclick=()=>printList(p,'İşletme ürün raporu');$('printReportProducts').disabled=!p.length;const s=filter(data.personnel),a=filter(data.audits),f=filter(data.feedbackScores||[]);
+const p=filter(data.products);$('printReportProducts').onclick=()=>printList(collapseMergedRows(p,data.shipments),'İşletme ürün raporu');$('printReportProducts').disabled=!p.length;const s=filter(data.personnel),a=filter(data.audits),f=filter(data.feedbackScores||[]);
 const summary=$('reportSummary');summary.replaceChildren();const grid=el('div',undefined,'stat-grid');grid.append(stat('Ürün talebi',p.length),stat('Personel işlemi',s.length),stat('Yapılan denetim',a.length),stat('Müşteri değerlendirmesi',f.length));summary.append(grid);
 const details=$('reportDetails');details.replaceChildren();const ratings=el('article');ratings.append(el('h2','Müşteri memnuniyet puanları'));if(!f.length)ratings.append(el('p','Bu dönemde puanlı değerlendirme yok.','muted'));else{const scores=el('div',undefined,'score-grid');for(const [k,label] of Object.entries(captions)){const vals=f.map(r=>Number(r.ratings?.[k])).filter(v=>v>=1&&v<=5);const avg=vals.length?vals.reduce((x,y)=>x+y,0)/vals.length:null;const tile=el('div',undefined,'score');tile.append(el('span',label),el('strong',avg===null?'—':avg.toFixed(2).replace('.',',')+' / 5'));const bar=el('div',undefined,'score-track');const fill=el('i');fill.style.width=(avg===null?0:avg*20)+'%';bar.append(fill);tile.append(bar);scores.append(tile)}ratings.append(scores)}ratings.append(button('Müşteri yorumlarını aç',()=>{ $('commentLocation').value=selected;renderComments();showView('alerts')},'secondary'));details.append(ratings);
 function group(title,rows,draw){const box=el('div',undefined,'report-group');box.append(el('h2',title));if(!rows.length)box.append(el('p','Bu dönemde kayıt bulunmuyor.','muted'));for(const row of rows){const card=el('article');draw(card,row);box.append(card)}details.append(box)}
@@ -419,5 +440,5 @@ $('announcementsForm').onsubmit=e=>{e.preventDefault();const f=e.target,global=f
 function scope(){const all=$('accountForm').elements.allBranches.checked;for(const c of $('scopes').querySelectorAll('input'))c.disabled=all}
 $('accountForm').elements.allBranches.onchange=scope;
 $('accountForm').onsubmit=e=>{e.preventDefault();const f=e.target,allBranches=f.elements.allBranches.checked;send({action:'account',deputy:f.elements.accountType.value==='deputy',username:f.elements.username.value.trim(),displayName:f.elements.displayName.value.trim(),password:f.elements.password.value,allBranches,scopes:allBranches?[]:[...$('scopes').querySelectorAll('input:checked')].map(c=>loc(c.value)),modules:[...f.querySelectorAll('[name=modules]:checked')].map(c=>c.value),requestProducts:f.elements.requestProducts.checked,approveProducts:f.elements.approveProducts.checked,editPersonnel:f.elements.editPersonnel.checked,editAudits:f.elements.editAudits.checked},()=>{f.reset();accountType();for(const c of $('scopes').querySelectorAll('input'))c.checked=false;scope()})};
-refresh().catch(()=>{});setInterval(()=>{if(!busy&&!document.hidden&&!document.activeElement?.closest('form'))refresh().catch(()=>{})},30000);
+refresh().catch(()=>{});setInterval(()=>{if(!busy&&!document.hidden&&!document.activeElement?.closest('form,dialog'))refresh().catch(()=>{})},30000);
 
